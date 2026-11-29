@@ -83,8 +83,10 @@ def test_batch_signatures_sequential():
     # Compute with threaded=True
     sigs_threaded = chen.sig(paths, m, threaded=True)
 
-    # Both should give identical results
-    np.testing.assert_allclose(sigs_sequential, sigs_threaded, rtol=1e-12,
+    # Both agree to rounding. They need not be bitwise equal: the batch splits paths
+    # into SIMD groups depending on the thread count, which changes rounding.
+    scale = np.abs(sigs_sequential).max()
+    np.testing.assert_allclose(sigs_sequential, sigs_threaded, rtol=1e-12, atol=1e-13 * scale,
                                err_msg="Sequential and threaded batch results differ")
 
 

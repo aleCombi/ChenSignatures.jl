@@ -109,8 +109,6 @@ def _start_julia():
     # Ctrl-C back to Python (a running Julia call finishes first).
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGINT, py_sigint if py_sigint is not None else signal.default_int_handler)
-    lib.jl_atexit_hook.argtypes = [c.c_int]
-    lib.jl_atexit_hook.restype = None
     atexit.register(_shutdown, lib)
     # Julia can be initialised once per process: stop a later `import juliacall` from
     # initialising it again (it raises instead of crashing). To use juliacall together
@@ -120,12 +118,23 @@ def _start_julia():
 
 
 def _shutdown(lib):
-    """Stop Julia at exit. Disable the entry points first: Handles that Python
-    finalises later (bases, pullbacks still alive at shutdown) must not call into a
-    runtime that is gone."""
+    """At exit: disable the entry points and flush Julia's output, but leave the
+    runtime running until the process ends.
+
+    `jl_atexit_hook` would tear down Julia's event loop while its worker threads are
+    still alive, and Python keeps finalising for a while after this handler. An idle
+    worker that polls the loop in that window segfaults (exit code 139 after all
+    tests passed). Standalone Julia avoids this by calling `exit()` right after the
+    hook; we cannot, without skipping the atexit handlers registered before ours.
+    The hook's other work (Julia atexit functions, finalisers of live objects) is not
+    needed by the entry points. Handles finalised later skip `release` because the
+    entry points are disabled."""
     global _api, _gpu
     _api = _gpu = None
-    lib.jl_atexit_hook(0)
+    try:
+        _eval(lib, "flush(stdout); flush(stderr); nothing")
+    except Exception:
+        pass
 
 
 def _eval(lib, code):

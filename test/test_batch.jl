@@ -97,4 +97,20 @@ using ChenSignatures
 
         @test_throws ArgumentError logsig(paths, basis_wrong)
     end
+    @testset "SIMD-lane batches match per-path sig" begin
+        # Batch sizes around the lane widths (4 for Float64, 8 for Float32) hit full
+        # groups, half-width groups, partial groups and the per-path remainder.
+        widths = Set{Int}()
+        for T in (Float64, Float32), (N, d, m) in ((2, 1, 3), (7, 2, 5), (12, 3, 4), (6, 8, 3), (5, 16, 2), (5, 17, 2)),
+                B in (1, 3, 4, 5, 8, 9, 13, 33), threaded in (false, true)
+            X = T.(0.3 .* cumsum(randn(N, d, B); dims=1))
+            push!(widths, ChenSignatures._lane_plan(T, d, B, threaded))
+            ref = reduce(hcat, [sig(X[:, :, i], m) for i in 1:B])
+            @test sig(X, m; threaded=threaded) ≈ ref rtol = (T == Float64 ? 1e-12 : 1e-5)
+        end
+        @test 0 in widths && 4 in widths && 8 in widths
+        X = randn(20, 3, 40)
+        V = @view X[1:2:end, :, 2:end]
+        @test sig(V, 4) ≈ sig(copy(V), 4)
+    end
 end
