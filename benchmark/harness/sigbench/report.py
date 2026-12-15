@@ -3,6 +3,9 @@
 Ratios are another library's time divided by ours (ChenSignatures.jl), each
 measured in the same run, so above 1 means we are faster. Only validated
 results (status ``ok``) are compared; anything else is shown as its status.
+What is published (the GitHub summary, the page, the history on gh-pages)
+holds ratios only; absolute times appear only in local reports, with
+``absolute=True``.
 """
 
 import html
@@ -67,17 +70,43 @@ def _params_text(row):
                      if not (k == "sigma" and row["params"].get("static_kernel") == "linear"))
 
 
-def _cell(cell, ours):
+TIMES = ("first_ms", "min_ms", "median_ms", "mem_mb", "peak_mem_mb")
+
+
+def ratio(cell, ours) -> float | None:
+    """Their time ÷ ours, for two validated results of the same case."""
+    if not cell or not ours or cell.get("status") != "ok" or ours.get("status") != "ok":
+        return None
+    if "ratio" in cell:  # published rows carry the ratio instead of the times
+        return cell["ratio"]
+    return cell["min_ms"] / ours["min_ms"]
+
+
+def public_rows(rows: list[dict]) -> list[dict]:
+    """The rows as published: each with its ratio to ours, and no absolute times."""
+    ours = {r["case"]: r for r in rows if r["library"] == OURS}
+    out = []
+    for r in rows:
+        q = {k: v for k, v in r.items() if k not in TIMES and k != "output"}
+        x = ratio(r, ours.get(r["case"])) if r["library"] != OURS else None
+        if x is not None:
+            q["ratio"] = x
+        out.append(q)
+    return out
+
+
+def _cell(cell, ours, absolute):
     if not cell:
         return "–"
     if cell["status"] != "ok":
         return cell["status"]
-    if ours and ours.get("status") == "ok" and cell["library"] != OURS:
-        return f"{cell['min_ms'] / ours['min_ms']:.2f}×"
-    return f"{cell['min_ms']:.3g} ms"
+    if cell["library"] == OURS:
+        return f"{cell['min_ms']:.3g} ms" if absolute else "ok"
+    x = ratio(cell, ours)
+    return f"{x:.2f}×" if x is not None else "ok"
 
 
-def markdown(meta: dict, rows: list[dict]) -> str:
+def markdown(meta: dict, rows: list[dict], absolute: bool = False) -> str:
     libs = libraries(rows)
     m = meta["machine"]
     cap = meta.get("memory_limit")
@@ -99,11 +128,13 @@ def markdown(meta: dict, rows: list[dict]) -> str:
             detail = (r.get("error") or f"relative error {r.get('rel_error', '?'):.2e}")
             detail = str(detail).strip().splitlines()[0][:200]
             lines.append(f"- {lib}, `{r['case']}`: {r['status']}: {detail}")
-    lines += ["", f"Cells: our time, and for other libraries their time ÷ ours "
-              f"(above 1: {OURS} is faster).", ""]
+    lines += ["", (f"Cells: our time, and for other libraries their time ÷ ours "
+                   if absolute else "Cells: each library's time ÷ ours ")
+              + f"(above 1: {OURS} is faster), on this run's machine.", ""]
     for (op, mode, dtype, device), cases in _groups(rows).items():
         shown = [lib for lib in libs if any(lib in c and c[lib]["status"] != "unsupported"
-                                            for c in cases.values())]
+                                            for c in cases.values())
+                 and (absolute or lib != OURS)]
         if not shown:
             continue
         lines += [f"### {op}, {mode}, {dtype}, {device}", "",
@@ -112,7 +143,7 @@ def markdown(meta: dict, rows: list[dict]) -> str:
             any_row = next(iter(case.values()))
             ours = case.get(OURS)
             lines.append(f"| {_params_text(any_row)} | "
-                         + " | ".join(_cell(case.get(lib), ours) for lib in shown) + " |")
+                         + " | ".join(_cell(case.get(lib), ours, absolute) for lib in shown) + " |")
         lines.append("")
     return "\n".join(lines)
 
@@ -168,10 +199,10 @@ def _sweep_plot(title, axis, points, libs):
             continue
         xs, ys = [], []
         for value, case in points:
-            ours, theirs = case.get(OURS), case.get(lib)
-            if ours and theirs and ours["status"] == theirs["status"] == "ok":
+            x = ratio(case.get(lib), case.get(OURS))
+            if x is not None:
                 xs.append(value)
-                ys.append(theirs["min_ms"] / ours["min_ms"])
+                ys.append(x)
         if xs:
             ax.plot(xs, ys, marker="o", color=COLORS.get(lib, "gray"), label=lib)
     values = [v for v, _ in points]
@@ -185,13 +216,17 @@ def _sweep_plot(title, axis, points, libs):
     return _svg(fig)
 
 
-def _history_plot(history, op, mode, libs):
-    """Ratio over time for an operation's base case, one line per library."""
+def _history_plot(history, op, mode, libs, cpu):
+    """Ratio over time for an operation's base case, one line per library, from
+    the runs on one CPU model: ratios differ between CPUs, and GitHub's runners
+    come with several."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     series = defaultdict(list)
     for meta, rows in history:
+        if meta["machine"].get("cpu") != cpu:
+            continue
         base = {r["library"]: r for r in rows
                 if r["op"] == op and r["mode"] == mode and r.get("label") == "base"
                 and r["dtype"] == "Float64" and r["device"] == "cpu"}
@@ -199,8 +234,9 @@ def _history_plot(history, op, mode, libs):
         if not ours or ours["status"] != "ok":
             continue
         for lib, r in base.items():
-            if lib != OURS and r["status"] == "ok":
-                series[lib].append((meta["started"][:10], r["min_ms"] / ours["min_ms"]))
+            x = ratio(r, ours) if lib != OURS else None
+            if x is not None:
+                series[lib].append((meta["started"][:16].replace("T", " "), x))
     if not any(len(v) > 1 for v in series.values()):
         return ""
     fig, ax = plt.subplots(figsize=(3.6, 2.6))
@@ -208,7 +244,7 @@ def _history_plot(history, op, mode, libs):
         ax.plot([p[0] for p in points], [p[1] for p in points], marker="o",
                 color=COLORS.get(lib, "gray"), label=lib)
     _ratio_axis(ax)
-    ax.set_title("base case over time", fontsize=9)
+    ax.set_title("base case over time, this CPU", fontsize=9)
     ax.tick_params(axis="x", rotation=45, labelsize=7)
     return _svg(fig)
 
@@ -251,7 +287,7 @@ compilation are excluded. Ratios compare libraries within the same run on
 the same machine; absolute times from different machines are not comparable."""
 
 
-def html_page(meta: dict, rows: list[dict], history=()) -> str:
+def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False) -> str:
     libs = libraries(rows)
     parts = []
     groups = _groups(rows)
@@ -260,11 +296,11 @@ def html_page(meta: dict, rows: list[dict], history=()) -> str:
             continue
         plots = [_sweep_plot(f"varying {axis}", axis, points, libs)
                  for axis, points in _sweeps(cases).items()]
-        hist = _history_plot(history, op, mode, libs) if history else ""
+        hist = _history_plot(history, op, mode, libs, meta["machine"].get("cpu")) if history else ""
         if plots or hist:
             parts.append(f"<h3>{html.escape(op)}, {html.escape(mode)}</h3><div class='plots'>"
                          + "".join(plots) + hist + "</div>")
-    body = _md_table_to_html(markdown(meta, rows))
+    body = _md_table_to_html(markdown(meta, rows, absolute))
     key = "".join(f'<span style="--c:{COLORS.get(lib, "gray")}">{html.escape(lib)}</span>'
                   for lib in libs if lib != OURS)
     return f"""<!doctype html>
@@ -289,6 +325,9 @@ th:first-child, td:first-child {{ text-align: left; }}
 <h1>ChenSignatures.jl benchmarks</h1>
 <p>{html.escape(METHOD)}</p>
 <h2>Sweeps</h2>
+<p>Measured on {html.escape(meta["machine"].get("cpu", "?"))}, {meta["threads"]} thread(s),
+{html.escape(meta["started"][:10])}. Ratios depend on the CPU, and GitHub's runners come with
+several: the history plots show only runs on this one.</p>
 <p>Each plot varies one parameter around the base case; above the line, {OURS} is faster.</p>
 <div class="key">{key}</div>
 {''.join(parts)}
@@ -297,15 +336,21 @@ th:first-child, td:first-child {{ text-align: left; }}
 
 
 def write(result_dir: Path, markdown_out: Path | None = None, html_out: Path | None = None,
-          history_dir: Path | None = None) -> bool:
+          history_dir: Path | None = None, absolute: bool = False,
+          public_out: Path | None = None) -> bool:
     meta, rows = load_run(result_dir)
+    if public_out:
+        public_out.mkdir(parents=True, exist_ok=True)
+        (public_out / "run.json").write_text(json.dumps(meta, indent=2))
+        (public_out / "results.jsonl").write_text(
+            "".join(json.dumps(r) + "\n" for r in public_rows(rows)))
     if markdown_out:
-        markdown_out.write_text(markdown(meta, rows))
+        markdown_out.write_text(markdown(meta, rows, absolute))
     if html_out:
         history = []
         if history_dir and history_dir.exists():
             for d in sorted(p for p in history_dir.iterdir() if (p / "run.json").exists()):
                 history.append(load_run(d))
         html_out.parent.mkdir(parents=True, exist_ok=True)
-        html_out.write_text(html_page(meta, rows, history))
+        html_out.write_text(html_page(meta, rows, history, absolute))
     return not failed(rows)

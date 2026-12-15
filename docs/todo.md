@@ -8,12 +8,12 @@ we want to go is in [goal.md](goal.md).
 <!-- Ordered: the first item is the one being worked on. An item too large
 for its entry may have a plan in docs/plans/<item>.md. -->
 
-- **Benchmarks in this repo, run systematically.** Move `sig-benchmarks`'
-  comparison suite into `benchmark/`, merge it with the existing scripts,
-  and run it on a schedule against the latest releases of every library.
-  Add AirspeedVelocity regression checks on PRs. GPU runs stay a local
-  script. Then archive `sig-benchmarks`. Plan:
-  [plans/benchmarks.md](plans/benchmarks.md).
+- **GPU benchmarks in the harness, then archive `sig-benchmarks`.** A
+  `suites/gpu.toml` run on the laptop with GPU adapters for
+  ChenSignatures.jl, pySigLib and sigkernel, its results in a labelled
+  section of the `/benchmarks/` page; it replaces `benchmark/gpu/` and
+  `python/benchmarks/vs_pysiglib.py`. Then archive `sig-benchmarks` with a
+  README pointing here.
 
 - **chen-signatures leaves stdin non-blocking.** Starting Julia in the
   process sets O_NONBLOCK on stdin, so a later `input()` or
@@ -68,4 +68,12 @@ answer goes to design.md and the entry is deleted. -->
   threads, where threading overhead likely dominates; ours are 2x faster
   at N=10000 (2026-12-15, `benchmark/suites/comparison.toml`). Forward
   passes lead or tie, except m=6 (1.7x) and `logsig` at d=2 (2.8x).
+- **Our previous release in the comparison,** pinned by version, so the
+  weekly run also shows a regression between releases.
+- **The last version that worked, for a library that breaks,** in the
+  benchmark job summary, read from the history on `gh-pages`.
+- **A batched `sig_kernel`.** On a batch of pairs pySigLib is 2x faster
+  than a loop of our single-pair calls, where our `sig_gram`, which
+  solves pairs together in SIMD lanes, is 2.7x faster than its Gram
+  (2026-12-15, `benchmark/suites/comparison.toml`).
 - **Neural and rough CDEs.**

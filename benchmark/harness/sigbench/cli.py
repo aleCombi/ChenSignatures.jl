@@ -63,13 +63,17 @@ def main(argv=None):
     rep.add_argument("--markdown", help="write the Markdown summary here")
     rep.add_argument("--html", help="write the HTML page here")
     rep.add_argument("--history", help="folder of past runs, for the over-time charts")
+    rep.add_argument("--absolute", action="store_true",
+                     help="show our absolute times too (local reports; never published)")
+    rep.add_argument("--public", help="write the run here as published: ratios, no times")
     args = parser.parse_args(argv)
 
     if args.command == "report":
         from . import report
         ok = report.write(Path(args.results), Path(args.markdown) if args.markdown else None,
                           Path(args.html) if args.html else None,
-                          Path(args.history) if args.history else None)
+                          Path(args.history) if args.history else None, args.absolute,
+                          Path(args.public) if args.public else None)
         if not ok:
             print("problems found: see the summary")
             raise SystemExit(1)

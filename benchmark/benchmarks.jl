@@ -2,8 +2,10 @@
 # convention), built from suites/regression.toml: the same cases, with the
 # same ids, as the harness in benchmark/harness. Run from the repo root:
 #
-#   benchpkg --rev=master,dirty --script=benchmark/benchmarks.jl --add=Zygote
-#   benchpkgtable --rev=master,dirty
+#   mkdir -p benchmark/results/asv
+#   benchpkg --rev=master,dirty --script=benchmark/benchmarks.jl --add=Zygote \
+#       --output-dir=benchmark/results/asv
+#   benchpkgtable --rev=master,dirty --input-dir=benchmark/results/asv
 
 using BenchmarkTools, ChenSignatures, Random, TOML, Zygote
 

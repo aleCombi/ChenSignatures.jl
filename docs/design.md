@@ -19,6 +19,9 @@ and any rules it adds to [metadoc.md](metadoc.md).
   thin wrapper. All computation happens in Julia, reached through the C
   entry points in `ChenSignatures.PyAPI` (`src/python_api.jl`); Python holds
   no math.
+- **The benchmarks** (`benchmark/`) measure the package from outside,
+  against the other signature libraries; nothing in the package depends
+  on them. See [modules/benchmark.md](modules/benchmark.md).
 - **The user documentation** is `docs/src/`, built by Documenter and
   served by GitHub Pages from the `gh-pages` branch. The other files in
   `docs/` are internal and are not published.

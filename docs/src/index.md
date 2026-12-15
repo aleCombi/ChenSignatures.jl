@@ -15,6 +15,8 @@ This package efficiently computes:
 
 Path signatures are widely used in financial time series, Neural CDEs, stochastic analysis, and machine learning feature engineering.
 
+How it compares with pySigLib, iisignature and sigkernel, measured weekly against their latest releases: [benchmarks](https://aleCombi.github.io/ChenSignatures.jl/benchmarks/).
+
 ---
 
 ## What is a Path Signature?

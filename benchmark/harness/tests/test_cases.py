@@ -86,3 +86,15 @@ def test_consensus(tmp_path):
     by, rows = _rows(tmp_path, {"a": [1.0]})
     consensus(rows, 1e-9)
     assert by["a"]["status"] == "unvalidated"
+
+
+def test_public_rows_carry_ratios_not_times():
+    from sigbench.report import OURS, TIMES, public_rows, ratio
+    row = lambda lib, ms, status="ok": {  # noqa: E731
+        "case": "c", "library": lib, "status": status, "min_ms": ms, "median_ms": ms,
+        "first_ms": ms, "mem_mb": 1.0, "output": "/x.npy"}
+    rows = [row(OURS, 2.0), row("other", 5.0), row("broken", 1.0, "mismatch")]
+    pub = public_rows(rows)
+    assert all(not set(TIMES) & r.keys() and "output" not in r for r in pub)
+    assert pub[1]["ratio"] == 2.5 and "ratio" not in pub[0] and "ratio" not in pub[2]
+    assert ratio(pub[1], pub[0]) == ratio(rows[1], rows[0]) == 2.5

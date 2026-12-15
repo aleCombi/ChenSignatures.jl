@@ -78,6 +78,9 @@ julia --project=docs docs/make.jl                              # build docs/buil
 cd python && uv sync --extra all && uv run pytest -m "not slow"  # Python tests
 ```
 
+Benchmarks against the other signature libraries, and the regression suite
+across revisions: see [`benchmark/`](./benchmark).
+
 ## Citation
 
 ```bibtex

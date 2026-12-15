@@ -1,13 +1,12 @@
 name: Benchmarks
 
 # The comparison suite against the latest release of every library, on CPU.
-# Ratios are measured within this one job; see docs/plans/benchmarks.md.
+# Ratios are measured within this one job; see docs/modules/benchmark.md.
 on:
   schedule:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC; off the hour, which is busiest
   push:
     tags: ["v*"]           # each release, from TagBot
-    branches: [benchmarks] # TEMPORARY: test the workflow and publishing before merging
   workflow_dispatch:
     inputs:
       suite:
@@ -91,10 +90,9 @@ jobs:
           git fetch origin gh-pages
           git worktree add ../pages gh-pages
           run_id="$(date -u +%Y-%m-%dT%H%M)"
-          mkdir -p ../pages/benchmarks/data/$run_id
-          cp benchmark/results/run/run.json benchmark/results/run/results.jsonl \
-            ../pages/benchmarks/data/$run_id/
+          # Published: ratios only, no absolute times (see report.py).
           (cd benchmark/harness && uv run sigbench report ../results/run \
+            --public ../../../pages/benchmarks/data/$run_id \
             --html ../../../pages/benchmarks/index.html \
             --history ../../../pages/benchmarks/data)
           cd ../pages

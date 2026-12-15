@@ -1,59 +1,37 @@
-# Internal Benchmarks
+# Benchmarks
 
-This directory contains **pure Julia** benchmarks for development and regression testing of **ChenSignatures.jl**.
+ChenSignatures.jl against the other signature libraries — its Python wrapper
+chen-signatures, pySigLib, iisignature and sigkernel — on the same inputs,
+each result checked before its time counts. Suites are TOML files in
+[`suites/`](suites); the harness in [`harness/`](harness) runs each library
+through a small adapter process, all of them taking turns case by case, each
+capped in memory. Every week and on each release, GitHub Actions runs the
+comparison suite against the latest release of every library and publishes
+the ratios at <https://aleCombi.github.io/ChenSignatures.jl/benchmarks/>.
 
-It allows maintainers to quickly check the performance of the library without setting up Python environments or external dependencies.
+Needs Julia, [uv](https://docs.astral.sh/uv/), a C++ compiler (iisignature
+builds from source) and systemd, for the memory caps. From `benchmark/harness`:
 
-> 📊 **Cross-Language Benchmarks:**  
-> For comprehensive comparisons against **iisignature** (C++) and **pysiglib** (PyTorch), please see the dedicated benchmark repository:  
-> 👉 **[aleCombi/sig-benchmarks](https://github.com/aleCombi/sig-benchmarks)**
-
----
-
-## 📂 Files
-
-- **[`benchmark.jl`](./benchmark.jl)**: The main script. Runs signatures and log-signatures on generated paths and reports timing/allocations.
-- **[`benchmark_config.yaml`](./benchmark_config.yaml)**: Configuration file to control problem sizes ($N, d, m$) and execution parameters.
-
----
-
-## 🚀 Usage
-
-To run the benchmarks, you only need a working Julia installation.
-
-1. **Instantiate dependencies** (only needs to be done once):
-   ```bash
-   julia --project=benchmark -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
-   ```
-
-2. **Run the benchmarks**:
-   ```bash
-   julia --project=benchmark benchmark/benchmark.jl
-   ```
-
-### Output
-
-The script will:
-1. Print a summary to the console.
-2. Create a timestamped folder in `runs/` (e.g., `runs/benchmark_julia_2025.../`) containing:
-   - `results.csv`: Detailed timing and allocation data for every configuration.
-   - `SUMMARY.txt`: A quick overview of the run.
-
----
-
-## ⚙️ Configuration
-
-Edit **[`benchmark_config.yaml`](./benchmark_config.yaml)** to customize the sweep:
-
-```yaml
-# Grid parameters
-Ns: [1000, 10000]      # Path lengths
-Ds: [3, 10]            # Dimensions
-Ms: [4, 6]             # Signature depths
-
-# Options
-path_kind: "sin"       # "linear" or "sin"
-repeats: 5             # Samples per test
+```bash
+uv run sigbench cases ../suites/comparison.toml              # list the cases
+uv run sigbench run ../suites/smoke.toml                     # a quick end-to-end check
+uv run sigbench run ../suites/comparison.toml                # the full comparison
+uv run sigbench run ../suites/smoke.toml --libraries ChenSignatures.jl,pySigLib,iisignature
+uv run sigbench report ../results/<run> --absolute --markdown summary.md --html index.html
+uv run pytest                                                # the harness's tests
 ```
 
-*Tip: Keep the grid small for quick regression checks during development.*
+Results go to `benchmark/results/<timestamp>/` (not committed).
+
+The regression suite, ChenSignatures.jl against itself across revisions, runs
+with [AirspeedVelocity](https://github.com/MilesCranmer/AirspeedVelocity.jl)
+through [`benchmarks.jl`](benchmarks.jl). From the repo root:
+
+```bash
+julia --project=@airspeed -e 'using Pkg; Pkg.add("AirspeedVelocity"); Pkg.build("AirspeedVelocity")'  # once; scripts in ~/.julia/bin
+mkdir -p benchmark/results/asv
+benchpkg --rev=master,dirty --script=benchmark/benchmarks.jl --add=Zygote --output-dir=benchmark/results/asv
+benchpkgtable --rev=master,dirty --input-dir=benchmark/results/asv
+```
+
+GPU benchmarks are still separate scripts, in [`gpu/`](gpu).
