@@ -1,0 +1,17 @@
+{
+  "started": "2026-12-15T21:02:15.459548+00:00",
+  "machine": {
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "python": "3.12.16",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpus": 4,
+    "power_profile": null,
+    "gpu": null
+  },
+  "threads": 1,
+  "warmup": 3,
+  "repeats": 10,
+  "budget_s": 2.0,
+  "timeout_s": 600,
+  "memory_limit": "6G"
+}
