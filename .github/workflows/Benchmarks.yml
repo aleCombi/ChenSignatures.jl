@@ -7,7 +7,6 @@ on:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC; off the hour, which is busiest
   push:
     tags: ["v*"]           # each release, from TagBot
-    branches: [benchmarks] # TEMPORARY: test the two-job workflow before merging
   workflow_dispatch:
     inputs:
       suite:
