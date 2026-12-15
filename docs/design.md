@@ -19,9 +19,10 @@ and any rules it adds to [metadoc.md](metadoc.md).
   thin wrapper. All computation happens in Julia, reached through the C
   entry points in `ChenSignatures.PyAPI` (`src/python_api.jl`); Python holds
   no math.
-- **The user documentation** is `docs/src/`, built by Documenter and
-  published to the `gh-pages` branch. The other files in `docs/` are
-  internal and are not published.
+- **The user documentation** is `docs/src/`, built by Documenter. The
+  Documentation workflow deploys each `master` build to GitHub Pages as
+  an artifact, so the site always shows `master`. The other files in
+  `docs/` are internal and are not published.
 
 ## Invariants
 
