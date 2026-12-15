@@ -34,6 +34,7 @@ def prepare(case: Case, directory: Path) -> dict[str, Path]:
     paths = {}
     for name, array in arrays.items():
         path = directory / f"{stem}.{name}.npy"
-        np.save(path, np.ascontiguousarray(array))
+        if not path.exists():  # each library prepares the same files: write once
+            np.save(path, np.ascontiguousarray(array))
         paths[name] = path
     return paths

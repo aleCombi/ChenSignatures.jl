@@ -15,6 +15,11 @@ command = ["uv", "run", "--quiet", "--project", "adapters/python/pysiglib",
 [sigkernel]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/sigkernel",
            "python", "adapters/python/sigkernel/adapter.py"]
+# Its CPU gradients disagree with finite differences of its own forward pass
+# (by over 100%) and with ChenSignatures.jl and pySigLib (by about 30%),
+# for compute_kernel and compute_Gram (2026-12-15). A known mismatch is still
+# reported, but does not fail the run.
+known_mismatch = { modes = ["gradient_first"] }
 
 ["chen-signatures"]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/chen",

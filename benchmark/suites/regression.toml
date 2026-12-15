@@ -1,0 +1,53 @@
+# The regression suite: ChenSignatures.jl against itself across revisions,
+# run with AirspeedVelocity through benchmark/benchmarks.jl. Small enough to
+# run in a few minutes on a laptop.
+
+[sig.base]
+N = 1000
+d = 5
+m = 4
+batch = 32
+modes = ["forward", "gradient"]
+
+[sig.sweep]
+N = [100, 10000]
+m = [2, 6]
+
+[[sig.case]]
+name = "single small path"
+N = 22
+d = 3
+m = 3
+batch = 1
+
+[logsig.base]
+N = 1000
+d = 5
+m = 4
+batch = 32
+modes = ["forward", "gradient"]
+
+[sig_kernel.base]
+N = 100
+M = 100
+d = 3
+batch = 32
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient"]
+
+[sig_gram.base]
+N = 100
+d = 3
+B1 = 32
+B2 = 32
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient"]
+
+[[sig_gram.case]]
+name = "RBF static kernel"
+static_kernel = "rbf"
+sigma = 0.5

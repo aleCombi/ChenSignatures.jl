@@ -3,7 +3,7 @@ name = "sigbench"
 version = "0.1.0"
 description = "Benchmark harness for ChenSignatures.jl and other signature libraries"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.24"]
+dependencies = ["numpy>=1.24", "matplotlib>=3.8"]
 
 [project.scripts]
 sigbench = "sigbench.cli:main"

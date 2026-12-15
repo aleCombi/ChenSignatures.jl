@@ -1,22 +1,22 @@
 """The orchestrator: runs every case on every library and records the results.
 
-For each case the inputs are written once; the operation's reference library
-runs first, and every other library's output is checked against it before its
-timing is accepted. Results are JSON Lines, one row per case and library.
+Each case's inputs are written once and shared. Every library runs every case
+it supports, one library at a time; then each output is checked, against the
+operation's reference library or by consensus, before its timing is accepted.
+Results are JSON Lines, one row per case and library.
 """
 
 import json
 import platform
 import statistics
 import subprocess
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
 from . import inputs as inputs_mod
-from .adapters import Adapter, AdapterError, registry
+from .adapters import Adapter, AdapterError, OutOfMemory, registry
 from .cases import Case
 from .ops import OPERATIONS, expected_shape
 
@@ -92,47 +92,48 @@ def consensus(rows: list[dict], tolerance: float) -> None:
             r["rel_error"] = min(errors[lib].values())
 
 
-def _order(libraries: list[str], case: Case) -> list[str]:
-    ref = OPERATIONS[case.op].reference
-    return sorted(libraries, key=lambda lib: lib != ref)
-
-
 class Runner:
+    """Runs a suite in two phases.
+
+    Execution: one library at a time, in its own adapter process (capped in
+    memory when ``memory_limit`` is set), through every case it supports; the
+    process is closed before the next library starts, so only one library's
+    memory is ever in use. Validation: afterwards, from the outputs on disk.
+    """
+
     def __init__(self, libraries: list[str], out: Path, threads: int, warmup: int,
-                 repeats: int, budget: float, timeout: float, log=print):
+                 repeats: int, budget: float, timeout: float, memory_limit: str | None = "8G",
+                 log=print):
         known = registry()
         unknown = [lib for lib in libraries if lib not in known]
         if unknown:
             raise ValueError(f"unknown libraries {unknown}; known: {sorted(known)}")
         self.commands = {lib: known[lib] for lib in libraries}
         self.out, self.threads, self.warmup, self.repeats = out, threads, warmup, repeats
-        self.budget, self.timeout, self.log = budget, timeout, log
-        self.adapters: dict[str, Adapter | Exception] = {}
+        self.budget, self.timeout, self.memory_limit, self.log = budget, timeout, memory_limit, log
 
-    def adapter(self, library: str) -> Adapter | Exception:
-        a = self.adapters.get(library)
-        if a is None:
-            self.log(f"  starting {library} ...")
-            try:
-                a = Adapter(library, self.commands[library], self.threads, startup_timeout=900)
-                self.log(f"  {library} {a.version}")
-            except (AdapterError, TimeoutError, OSError) as e:
-                a = e
-                self.log(f"  {library} failed to start: {str(e).splitlines()[0]}")
-            self.adapters[library] = a
-        return a
+    def _start(self, library: str) -> Adapter | Exception:
+        self.log(f"  starting {library} ...")
+        try:
+            a = Adapter(library, self.commands[library], self.threads, startup_timeout=900,
+                        memory_limit=self.memory_limit)
+            self.log(f"  {library} {a.version}")
+            return a
+        except (AdapterError, TimeoutError, OSError) as e:
+            self.log(f"  {library} failed to start: {str(e).splitlines()[0]}")
+            return e
 
-    def run_case(self, case: Case, library: str, inputs: dict, ref_output) -> dict:
-        row = {"case": case.id, "op": case.op, "mode": case.mode, "dtype": case.dtype,
-               "device": case.device, "params": case.params, "label": case.label,
-               "library": library}
-        a = self.adapter(library)
-        if isinstance(a, Exception):
-            return {**row, "status": "error", "error": f"adapter did not start: {a}"}
-        row["version"], row["threads"] = a.version, a.threads
+    def _row(self, case: Case, library: str) -> dict:
+        return {"case": case.id, "op": case.op, "mode": case.mode, "dtype": case.dtype,
+                "device": case.device, "params": case.params, "label": case.label,
+                "library": library}
+
+    def _run_case(self, a: Adapter, case: Case) -> dict:
+        row = {**self._row(case, a.library), "version": a.version, "threads": a.threads}
         if not a.supported(case):
             return {**row, "status": "unsupported"}
-        output = self.out / "outputs" / f"{case.id.replace('/', '_')}.{library}.npy"
+        inputs = inputs_mod.prepare(case, self.out / "inputs")
+        output = self.out / "outputs" / f"{case.id.replace('/', '_')}.{a.library}.npy"
         output.parent.mkdir(parents=True, exist_ok=True)
         request = {"op": case.op, "mode": case.mode, "dtype": case.dtype, "device": case.device,
                    "params": case.params, "inputs": {k: str(v) for k, v in inputs.items()},
@@ -140,15 +141,17 @@ class Runner:
                    "budget_s": self.budget}
         try:
             reply = a.run(request, self.timeout)
-        except (TimeoutError, AdapterError) as e:
-            self.adapters.pop(library, None)  # restarted for the next case
-            return {**row, "status": "timeout" if isinstance(e, TimeoutError) else "error",
-                    "error": str(e)[:2000]}
+        except OutOfMemory as e:
+            return {**row, "status": "oom", "error": f"{e} ({self.memory_limit})"}
+        except TimeoutError as e:
+            return {**row, "status": "timeout", "error": str(e)}
+        except AdapterError as e:
+            return {**row, "status": "error", "error": str(e)[:2000]}
         if reply["status"] != "ok":
             return {**row, "status": "error", "error": reply.get("error", "")}
         times = reply["times_ms"]
         row.update(first_ms=reply["first_ms"], min_ms=min(times),
-                   median_ms=statistics.median(times), repeats=len(times))
+                   median_ms=statistics.median(times), repeats=len(times), **a.memory_mb())
         y = np.load(output)
         if case.mode != "forward":
             y = y.reshape(-1)  # gradients are compared flattened (ops.py)
@@ -156,63 +159,86 @@ class Runner:
         shape = expected_shape(case.op, case.mode, case.params)
         if y.shape != shape:
             return {**row, "status": "mismatch", "error": f"shape {y.shape}, expected {shape}"}
-        if ref_output is None:
-            return {**row, "status": "unvalidated", "output": str(output)}
-        err = relative_error(y, ref_output)
-        status = "ok" if err <= TOLERANCE[(case.dtype, case.mode)] else "mismatch"
-        return {**row, "status": status, "rel_error": err, "output": str(output)}
+        return {**row, "status": "unvalidated", "output": str(output)}
 
-    def reference_output(self, case: Case, inputs: dict, results: list[dict]):
-        """The reference library's output for this case, computed in Float64."""
-        ref = OPERATIONS[case.op].reference
-        if ref not in self.commands:
-            return None
-        if case.dtype == "Float64":
-            row = next((r for r in results if r["library"] == ref), None)
-        else:  # check lower precision against the reference's Float64 result
-            ref_case = Case(case.op, case.params, case.mode, "Float64", "cpu")
-            ref_inputs = inputs_mod.prepare(ref_case, self.out / "inputs")
-            row = self.run_case(ref_case, ref, ref_inputs, None)
-        if row and row["status"] == "unvalidated":
-            return np.load(row["output"])
-        return None
+    def _library_cases(self, library: str, cases: list[Case]) -> list[Case]:
+        """The suite's cases, plus, for a reference library, the Float64 cases its
+        lower-precision checks need."""
+        extra, ids = [], {c.id for c in cases}
+        for c in cases:
+            if OPERATIONS[c.op].reference == library and c.dtype != "Float64":
+                ref = Case(c.op, c.params, c.mode, "Float64", "cpu", "reference")
+                if ref.id not in ids:
+                    ids.add(ref.id)
+                    extra.append(ref)
+        return cases + extra
+
+    def execute(self, library: str, cases: list[Case], partial) -> list[dict]:
+        rows = []
+        a = self._start(library)
+        for i, case in enumerate(self._library_cases(library, cases), 1):
+            if isinstance(a, Exception):
+                row = {**self._row(case, library), "status": "error",
+                       "error": f"adapter did not start: {a}"}
+            else:
+                row = self._run_case(a, case)
+            rows.append(row)
+            partial.write(json.dumps(row) + "\n")
+            partial.flush()
+            shown = (f"{row['min_ms']:.3f} ms, mem {row.get('mem_mb')} MB"
+                     if "min_ms" in row else row.get("error", "")[:80])
+            self.log(f"  [{i}] {library:<18} {row['status']:<12} {case.id}  {shown}")
+            if row["status"] in ("oom", "timeout", "error") and "adapter did not start" not in \
+                    row.get("error", ""):
+                if isinstance(a, Adapter):
+                    a.close()
+                a = self._start(library)  # a fresh process for the next case
+        if isinstance(a, Adapter):
+            a.close()
+        return rows
+
+    def validate(self, cases: list[Case], rows: list[dict]) -> list[dict]:
+        by_case: dict[str, dict[str, dict]] = {}
+        for r in rows:
+            by_case.setdefault(r["case"], {})[r["library"]] = r
+        results = []
+        for case in cases:
+            libs = by_case.get(case.id, {})
+            ref = OPERATIONS[case.op].reference
+            tol = TOLERANCE[(case.dtype, case.mode)]
+            if ref == "consensus":
+                consensus(list(libs.values()), tol)
+            else:
+                ref_id = Case(case.op, case.params, case.mode, "Float64", "cpu").id
+                ref_row = by_case.get(ref_id, {}).get(ref)
+                ref_out = np.load(ref_row["output"]) \
+                    if ref_row and ref_row["status"] in ("unvalidated", "ok") else None
+                for lib, r in libs.items():
+                    if r["status"] != "unvalidated":
+                        continue
+                    if lib == ref and case.dtype == "Float64":
+                        r["status"], r["reference"] = "ok", True
+                    elif ref_out is not None:
+                        r["rel_error"] = relative_error(np.load(r["output"]), ref_out)
+                        r["status"] = "ok" if r["rel_error"] <= tol else "mismatch"
+            results += [libs[lib] for lib in self.commands if lib in libs]
+        return results
 
     def run(self, cases: list[Case]) -> Path:
         self.out.mkdir(parents=True, exist_ok=True)
-        results_path = self.out / "results.jsonl"
         meta = {"started": datetime.now(timezone.utc).isoformat(), "machine": machine(),
                 "threads": self.threads, "warmup": self.warmup, "repeats": self.repeats,
-                "budget_s": self.budget, "timeout_s": self.timeout}
+                "budget_s": self.budget, "timeout_s": self.timeout,
+                "memory_limit": self.memory_limit}
         (self.out / "run.json").write_text(json.dumps(meta, indent=2))
+        rows = []
+        with open(self.out / "results.partial.jsonl", "w") as partial:
+            for library in self.commands:
+                self.log(f"{library}:")
+                rows += self.execute(library, cases, partial)
+        results_path = self.out / "results.jsonl"
         with open(results_path, "w") as f:
-            for i, case in enumerate(cases, 1):
-                self.log(f"[{i}/{len(cases)}] {case.id}")
-                inputs = inputs_mod.prepare(case, self.out / "inputs")
-                rows, ref_output = [], None
-                ref = OPERATIONS[case.op].reference
-                for library in _order(list(self.commands), case):
-                    if ref == "consensus":
-                        row = self.run_case(case, library, inputs, None)
-                    elif library == ref and case.dtype == "Float64":
-                        row = self.run_case(case, library, inputs, None)
-                        if row["status"] == "unvalidated":
-                            ref_output = np.load(row["output"])
-                            row["status"], row["reference"] = "ok", True
-                    else:
-                        if ref_output is None and case.dtype != "Float64":
-                            ref_output = self.reference_output(case, inputs, rows)
-                        row = self.run_case(case, library, inputs, ref_output)
-                    rows.append(row)
-                    shown = f"{row['min_ms']:.3f} ms" if "min_ms" in row else ""
-                    self.log(f"    {library:<20} {row['status']:<12} {shown}")
-                if ref == "consensus":
-                    consensus(rows, TOLERANCE[(case.dtype, case.mode)])
-                    for row in rows:
-                        self.log(f"    {row['library']:<20} -> {row['status']}")
-                for row in rows:
-                    f.write(json.dumps(row) + "\n")
-                f.flush()
-        for a in self.adapters.values():
-            if isinstance(a, Adapter):
-                a.close()
+            for row in self.validate(cases, rows):
+                f.write(json.dumps(row) + "\n")
+        (self.out / "results.partial.jsonl").unlink()
         return results_path

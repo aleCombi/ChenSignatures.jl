@@ -30,3 +30,44 @@ N = [100, 1000, 10000]
 d = [2, 5, 10]
 m = [2, 4, 5]
 batch = [1, 32, 256]
+
+[sig_kernel.base]
+N = 100
+M = 100
+d = 3
+batch = 32
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient", "gradient_first"]
+
+[sig_kernel.sweep]
+N = [50, 100, 500]
+d = [2, 3, 8]
+batch = [1, 32, 128]
+dyadic_order = [0, 1, 2]
+
+[[sig_kernel.case]]
+name = "RBF static kernel"
+static_kernel = "rbf"
+sigma = 0.5
+
+[sig_gram.base]
+N = 100
+d = 3
+B1 = 32
+B2 = 32
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient", "gradient_first"]
+
+[sig_gram.sweep]
+N = [50, 100, 500]
+B1 = [8, 32, 128]
+dyadic_order = [0, 1]
+
+[[sig_gram.case]]
+name = "RBF static kernel"
+static_kernel = "rbf"
+sigma = 0.5

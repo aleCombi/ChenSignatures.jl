@@ -1,14 +1,36 @@
 """The orchestrator side of the adapter protocol (see adapters/julia/adapter.jl)."""
 
+import functools
 import json
 import os
 import queue
+import shutil
 import subprocess
 import threading
 import tomllib
 from pathlib import Path
 
 HARNESS = Path(__file__).resolve().parents[1]
+
+
+@functools.cache
+def memory_wrapper(limit: str | None) -> list[str] | None:
+    """A command prefix that caps an adapter's memory, or None if unavailable.
+
+    Each adapter runs in its own systemd scope with ``MemoryMax`` and no swap:
+    a case that outgrows the cap gets its adapter killed by the kernel, inside
+    that scope only, and is recorded as ``oom``, instead of exhausting the
+    machine's memory.
+    """
+    if not limit or shutil.which("systemd-run") is None:
+        return None
+    prefix = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+              "-p", f"MemoryMax={limit}", "-p", "MemorySwapMax=0", "--"]
+    try:
+        ok = subprocess.run(prefix + ["true"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    return prefix if ok else None
 
 
 def registry() -> dict[str, list[str]]:
@@ -20,12 +42,25 @@ class AdapterError(Exception):
     pass
 
 
+class OutOfMemory(AdapterError):
+    pass
+
+
 class Adapter:
     """A running adapter process, one per library for the whole run."""
 
-    def __init__(self, library: str, command: list[str], threads: int, startup_timeout: float):
+    def __init__(self, library: str, command: list[str], threads: int, startup_timeout: float,
+                 memory_limit: str | None = None):
         self.library = library
         self._command = [part.replace("{threads}", str(threads)) for part in command]
+        self._capped = False
+        if memory_limit:
+            prefix = memory_wrapper(memory_limit)
+            if prefix is None:
+                raise AdapterError(f"cannot cap memory at {memory_limit}: systemd-run --user "
+                                   "--scope is not available here (use --memory-limit none)")
+            self._command = prefix + self._command
+            self._capped = True
         env = {**os.environ, "SIGBENCH_THREADS": str(threads), "OMP_NUM_THREADS": str(threads),
                "MKL_NUM_THREADS": str(threads), "OPENBLAS_NUM_THREADS": str(threads)}
         self._proc = subprocess.Popen(
@@ -60,10 +95,31 @@ class Adapter:
                 self.close()
                 raise TimeoutError(f"{self.library}: no answer within {timeout:.0f} s")
             if line is None:
-                raise AdapterError(f"{self.library} exited:\n{''.join(self._stderr)}")
+                self._died()
             line = line.strip()
             if line.startswith("{"):  # anything else is a library printing to stdout
                 return json.loads(line)
+
+    def memory_mb(self) -> dict:
+        """Memory of the adapter's whole process tree now, and its peak so far, in MB.
+
+        Read from its cgroup (the systemd scope of a capped adapter, which is
+        what the cap applies to, children included); without a cap, from the
+        started process alone.
+        """
+        try:
+            cgroup = Path(f"/proc/{self._proc.pid}/cgroup").read_text().strip().split("::", 1)[1]
+            root = Path("/sys/fs/cgroup") / cgroup.lstrip("/")
+            if self._capped and (root / "memory.current").exists():
+                mb = lambda f: round(int((root / f).read_text()) / 2**20, 1)  # noqa: E731
+                return {"mem_mb": mb("memory.current"),
+                        "peak_mem_mb": mb("memory.peak") if (root / "memory.peak").exists() else None}
+            fields = dict(line.split(":", 1) for line in
+                          Path(f"/proc/{self._proc.pid}/status").read_text().splitlines() if ":" in line)
+            return {"mem_mb": round(int(fields["VmRSS"].split()[0]) / 1024, 1),
+                    "peak_mem_mb": round(int(fields["VmHWM"].split()[0]) / 1024, 1)}
+        except (OSError, IndexError, KeyError, ValueError):
+            return {}
 
     def supported(self, case) -> bool:
         s = self.supports.get(case.op)
@@ -75,10 +131,18 @@ class Adapter:
             self._proc.stdin.write(json.dumps(request) + "\n")
             self._proc.stdin.flush()
         except (BrokenPipeError, OSError):
-            self._proc.wait(timeout=10)
-            raise AdapterError(f"{self.library} exited (code {self._proc.returncode}):\n"
-                               + "".join(self._stderr))
+            self._died()
         return self._read(timeout)
+
+    def _died(self):
+        try:
+            code = self._proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            code = self._proc.wait()
+        if self._capped and code in (-9, 137):  # SIGKILL: the scope's OOM killer
+            raise OutOfMemory(f"{self.library} was killed at its memory limit")
+        raise AdapterError(f"{self.library} exited (code {code}):\n" + "".join(self._stderr))
 
     def close(self):
         if self._proc.poll() is None:
@@ -88,3 +152,4 @@ class Adapter:
                 self._proc.wait(timeout=10)
             except Exception:
                 self._proc.kill()
+                self._proc.wait()

@@ -50,8 +50,26 @@ def main(argv=None):
                    help="seconds of timed calls per case and library; slow calls get fewer repeats")
     r.add_argument("--timeout", type=float, default=600,
                    help="seconds before a case is abandoned and its adapter restarted")
+    r.add_argument("--memory-limit", default="8G",
+                   help="memory cap per adapter process (systemd MemoryMax, e.g. 8G); a case "
+                        "beyond it is recorded as oom. 'none' disables the cap")
     r.add_argument("--out", help="results folder (default: benchmark/results/<timestamp>)")
+    rep = sub.add_parser("report", help="write the Markdown summary and HTML page of a run")
+    rep.add_argument("results", help="a run's results folder")
+    rep.add_argument("--markdown", help="write the Markdown summary here")
+    rep.add_argument("--html", help="write the HTML page here")
+    rep.add_argument("--history", help="folder of past runs, for the over-time charts")
     args = parser.parse_args(argv)
+
+    if args.command == "report":
+        from . import report
+        ok = report.write(Path(args.results), Path(args.markdown) if args.markdown else None,
+                          Path(args.html) if args.html else None,
+                          Path(args.history) if args.history else None)
+        if not ok:
+            print("problems found: see the summary")
+            raise SystemExit(1)
+        return
 
     cases = cases_mod.load(args.suite)
     if args.command == "cases":
@@ -61,7 +79,8 @@ def main(argv=None):
         return
     out = Path(args.out) if args.out else RESULTS / datetime.now().strftime("%Y%m%d-%H%M%S")
     runner = Runner([lib.strip() for lib in args.libraries.split(",")], out.resolve(),
-                    args.threads, args.warmup, args.repeats, args.budget, args.timeout)
+                    args.threads, args.warmup, args.repeats, args.budget, args.timeout,
+                    None if args.memory_limit.lower() == "none" else args.memory_limit)
     results = runner.run(cases)
     print()
     print(_summary(results))

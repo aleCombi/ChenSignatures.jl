@@ -1,0 +1,100 @@
+name: Benchmarks
+
+# The comparison suite against the latest release of every library, on CPU.
+# Ratios are measured within this one job; see docs/plans/benchmarks.md.
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC; off the hour, which is busiest
+  push:
+    tags: ["v*"]           # each release, from TagBot
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Suite in benchmark/suites/"
+        default: "comparison"
+
+# Shared with Documentation.yml: both push to gh-pages.
+concurrency:
+  group: docs
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      SUITE: ${{ github.event.inputs.suite || 'comparison' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+
+      - uses: julia-actions/cache@v2
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Julia adapter
+        working-directory: benchmark/harness/adapters/julia
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+
+      # No lock files: every run installs the latest release of each library.
+      - name: Python adapters
+        working-directory: benchmark/harness
+        run: |
+          for a in adapters/python/*/; do
+            uv sync --quiet --upgrade --project "$a"
+          done
+
+      - name: Run
+        working-directory: benchmark/harness
+        run: |
+          uv run sigbench run ../suites/$SUITE.toml --threads 1 \
+            --out ../results/run
+          # Inputs and outputs are large and reproducible: keep the results only.
+          rm -rf ../results/run/inputs ../results/run/outputs
+
+      - name: Report
+        id: report
+        working-directory: benchmark/harness
+        run: |
+          set +e
+          uv run sigbench report ../results/run --markdown ../results/summary.md
+          echo "ok=$([ $? -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          cat ../results/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark/results/run
+
+      # Passing runs of the comparison suite join the history on gh-pages,
+      # and the report page at /benchmarks/ is rebuilt from it.
+      - name: Publish
+        if: steps.report.outputs.ok == 'true' && env.SUITE == 'comparison'
+        run: |
+          git fetch origin gh-pages
+          git worktree add ../pages gh-pages
+          run_id="$(date -u +%Y-%m-%dT%H%M)"
+          mkdir -p ../pages/benchmarks/data/$run_id
+          cp benchmark/results/run/run.json benchmark/results/run/results.jsonl \
+            ../pages/benchmarks/data/$run_id/
+          (cd benchmark/harness && uv run sigbench report ../results/run \
+            --html ../../../pages/benchmarks/index.html \
+            --history ../../../pages/benchmarks/data)
+          cd ../pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benchmarks
+          git commit -m "Benchmarks: run $run_id"
+          git push origin gh-pages
+
+      - name: Fail on problems
+        if: steps.report.outputs.ok != 'true'
+        run: |
+          echo "::error::Benchmark problems: errors, timeouts, disputes or new mismatches; see the summary."
+          exit 1
