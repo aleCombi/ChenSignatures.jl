@@ -12,7 +12,8 @@ for its entry may have a plan in docs/plans/<item>.md. -->
   comparison suite into `benchmark/`, merge it with the existing scripts,
   and run it on a schedule against the latest releases of every library.
   Add AirspeedVelocity regression checks on PRs. GPU runs stay a local
-  script. Then archive `sig-benchmarks`.
+  script. Then archive `sig-benchmarks`. Plan:
+  [plans/benchmarks.md](plans/benchmarks.md).
 
 ## Open questions
 
