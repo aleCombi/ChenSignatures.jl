@@ -1,8 +1,9 @@
 """The orchestrator: runs every case on every library and records the results.
 
 Each case's inputs are written once and shared. Every library runs every case
-it supports, one library at a time; then each output is checked, against the
-operation's reference library or by consensus, before its timing is accepted.
+it supports, the libraries taking turns case by case; then each output is
+checked, against the operation's reference library or by consensus, before its
+timing is accepted.
 Results are JSON Lines, one row per case and library.
 """
 
@@ -16,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from . import inputs as inputs_mod
-from .adapters import Adapter, AdapterError, OutOfMemory, registry
+from .adapters import Adapter, AdapterError, MemoryGroup, OutOfMemory, registry
 from .cases import Case
 from .ops import OPERATIONS, expected_shape
 
@@ -28,8 +29,6 @@ from .ops import OPERATIONS, expected_shape
 # d=5, m=2), where ChenSignatures and pySigLib are within 1e-14 (2026-12-15).
 TOLERANCE = {("Float64", "forward"): 1e-9, ("Float64", "gradient"): 1e-5,
              ("Float32", "forward"): 1e-4, ("Float32", "gradient"): 1e-4}
-TOLERANCE.update({(dt, "gradient_first"): TOLERANCE[(dt, "gradient")]
-                  for dt in ("Float64", "Float32")})
 
 
 def machine() -> dict:
@@ -95,15 +94,18 @@ def consensus(rows: list[dict], tolerance: float) -> None:
 class Runner:
     """Runs a suite in two phases.
 
-    Execution: one library at a time, in its own adapter process (capped in
-    memory when ``memory_limit`` is set), through every case it supports; the
-    process is closed before the next library starts, so only one library's
-    memory is ever in use. Validation: afterwards, from the outputs on disk.
+    Execution: every library's adapter stays alive for the whole run, and the
+    libraries take turns on each case, in an order that rotates from case to
+    case. A case's timings are then taken within the same stretch of time, so
+    a machine that slows down for a while (heat, a busy shared runner) shifts
+    every library's time alike and the ratios hold. Each adapter is capped in
+    memory (``memory_limit``), and all of them together (``total_memory_limit``).
+    Validation: afterwards, from the outputs on disk.
     """
 
     def __init__(self, libraries: list[str], out: Path, threads: int, warmup: int,
                  repeats: int, budget: float, timeout: float, memory_limit: str | None = "8G",
-                 log=print):
+                 total_memory_limit: str | None = "14G", log=print):
         known = registry()
         unknown = [lib for lib in libraries if lib not in known]
         if unknown:
@@ -111,12 +113,15 @@ class Runner:
         self.commands = {lib: known[lib] for lib in libraries}
         self.out, self.threads, self.warmup, self.repeats = out, threads, warmup, repeats
         self.budget, self.timeout, self.memory_limit, self.log = budget, timeout, memory_limit, log
+        self.total_memory_limit = total_memory_limit if memory_limit else None
+        self.group: MemoryGroup | None = None
 
     def _start(self, library: str) -> Adapter | Exception:
         self.log(f"  starting {library} ...")
         try:
             a = Adapter(library, self.commands[library], self.threads, startup_timeout=900,
-                        memory_limit=self.memory_limit)
+                        memory_limit=self.memory_limit,
+                        group=self.group.name if self.group else None)
             self.log(f"  {library} {a.version}")
             return a
         except (AdapterError, TimeoutError, OSError) as e:
@@ -161,40 +166,49 @@ class Runner:
             return {**row, "status": "mismatch", "error": f"shape {y.shape}, expected {shape}"}
         return {**row, "status": "unvalidated", "output": str(output)}
 
-    def _library_cases(self, library: str, cases: list[Case]) -> list[Case]:
-        """The suite's cases, plus, for a reference library, the Float64 cases its
-        lower-precision checks need."""
-        extra, ids = [], {c.id for c in cases}
+    def _plan(self, cases: list[Case]) -> list[tuple[Case, list[str]]]:
+        """Each case with the libraries that run it: the suite's cases on every
+        library, plus the Float64 cases that a reference library's checks of
+        lower precisions need, on that library alone."""
+        plan, ids = [(c, list(self.commands)) for c in cases], {c.id for c in cases}
         for c in cases:
-            if OPERATIONS[c.op].reference == library and c.dtype != "Float64":
-                ref = Case(c.op, c.params, c.mode, "Float64", "cpu", "reference")
-                if ref.id not in ids:
-                    ids.add(ref.id)
-                    extra.append(ref)
-        return cases + extra
+            ref = OPERATIONS[c.op].reference
+            if ref in self.commands and c.dtype != "Float64":
+                r = Case(c.op, c.params, c.mode, "Float64", "cpu", "reference")
+                if r.id not in ids:
+                    ids.add(r.id)
+                    plan.append((r, [ref]))
+        return plan
 
-    def execute(self, library: str, cases: list[Case], partial) -> list[dict]:
+    def execute(self, cases: list[Case], partial) -> list[dict]:
+        adapters = {lib: self._start(lib) for lib in self.commands}
         rows = []
-        a = self._start(library)
-        for i, case in enumerate(self._library_cases(library, cases), 1):
-            if isinstance(a, Exception):
-                row = {**self._row(case, library), "status": "error",
-                       "error": f"adapter did not start: {a}"}
-            else:
-                row = self._run_case(a, case)
-            rows.append(row)
-            partial.write(json.dumps(row) + "\n")
-            partial.flush()
-            shown = (f"{row['min_ms']:.3f} ms, mem {row.get('mem_mb')} MB"
-                     if "min_ms" in row else row.get("error", "")[:80])
-            self.log(f"  [{i}] {library:<18} {row['status']:<12} {case.id}  {shown}")
-            if row["status"] in ("oom", "timeout", "error") and "adapter did not start" not in \
-                    row.get("error", ""):
+        try:
+            for i, (case, libs) in enumerate(self._plan(cases), 1):
+                k = i % len(libs)
+                for lib in libs[k:] + libs[:k]:  # rotate who goes first
+                    a = adapters[lib]
+                    if isinstance(a, Adapter) and not a.alive():
+                        # Killed while idle (e.g. by the total cap): start afresh.
+                        adapters[lib] = a = self._start(lib)
+                    if isinstance(a, Exception):
+                        row = {**self._row(case, lib), "status": "error",
+                               "error": f"adapter did not start: {a}"}
+                    else:
+                        row = self._run_case(a, case)
+                    rows.append(row)
+                    partial.write(json.dumps(row) + "\n")
+                    partial.flush()
+                    shown = (f"{row['min_ms']:.3f} ms, mem {row.get('mem_mb')} MB"
+                             if "min_ms" in row else row.get("error", "")[:80])
+                    self.log(f"  [{i}] {lib:<18} {row['status']:<12} {case.id}  {shown}")
+                    if row["status"] in ("oom", "timeout", "error") and isinstance(a, Adapter):
+                        a.close()
+                        adapters[lib] = self._start(lib)  # a fresh process for the next case
+        finally:
+            for a in adapters.values():
                 if isinstance(a, Adapter):
                     a.close()
-                a = self._start(library)  # a fresh process for the next case
-        if isinstance(a, Adapter):
-            a.close()
         return rows
 
     def validate(self, cases: list[Case], rows: list[dict]) -> list[dict]:
@@ -229,13 +243,16 @@ class Runner:
         meta = {"started": datetime.now(timezone.utc).isoformat(), "machine": machine(),
                 "threads": self.threads, "warmup": self.warmup, "repeats": self.repeats,
                 "budget_s": self.budget, "timeout_s": self.timeout,
-                "memory_limit": self.memory_limit}
+                "memory_limit": self.memory_limit, "total_memory_limit": self.total_memory_limit}
         (self.out / "run.json").write_text(json.dumps(meta, indent=2))
-        rows = []
-        with open(self.out / "results.partial.jsonl", "w") as partial:
-            for library in self.commands:
-                self.log(f"{library}:")
-                rows += self.execute(library, cases, partial)
+        if self.total_memory_limit:
+            self.group = MemoryGroup(self.total_memory_limit)
+        try:
+            with open(self.out / "results.partial.jsonl", "w") as partial:
+                rows = self.execute(cases, partial)
+        finally:
+            if self.group:
+                self.group.close()
         results_path = self.out / "results.jsonl"
         with open(results_path, "w") as f:
             for row in self.validate(cases, rows):

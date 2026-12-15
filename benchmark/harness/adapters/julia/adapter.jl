@@ -15,7 +15,7 @@ const SUPPORTS = Dict(
                "devices" => ["cpu"])
     for op in ("sig", "logsig"))
 for op in ("sig_kernel", "sig_gram")
-    SUPPORTS[op] = Dict("modes" => ["forward", "gradient", "gradient_first"],
+    SUPPORTS[op] = Dict("modes" => ["forward", "gradient"],
                         "dtypes" => ["Float64", "Float32"], "devices" => ["cpu"])
 end
 
@@ -46,9 +46,6 @@ function kernel_task(req, T)
         X, Y = load("X"), load("Y")
         mode == "forward" && return (() -> sig_gram(X, Y; kw...)), identity
         loss, a0, b0 = ((a, b) -> sig_gram(a, b; kw...)), X, Y
-    end
-    if mode == "gradient_first"
-        return (() -> Zygote.gradient(a -> sum(loss(a, b0)), a0)), g -> cflat(g[1])
     end
     f = () -> Zygote.gradient((a, b) -> sum(loss(a, b)), a0, b0)
     return f, g -> vcat(cflat(g[1]), cflat(g[2]))

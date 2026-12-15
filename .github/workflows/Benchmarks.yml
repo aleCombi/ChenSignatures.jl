@@ -65,7 +65,7 @@ jobs:
         working-directory: benchmark/harness
         run: |
           uv run sigbench run ../suites/$SUITE.toml --threads 1 \
-            --memory-limit 6G --out ../results/run
+            --memory-limit 6G --total-memory-limit 12G --out ../results/run
           # Inputs and outputs are large and reproducible: keep the results only.
           rm -rf ../results/run/inputs ../results/run/outputs
 

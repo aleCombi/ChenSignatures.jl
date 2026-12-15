@@ -233,17 +233,36 @@ concurrency group so they never push to `gh-pages` at once.
 - **Slow libraries:** each case has a time budget (2 s by default). A
   slow call gets fewer warm-ups and repeats, down to one timed call, so
   a slow library such as iisignature costs about two calls per case.
-  The per-case timeout (600 s) stays as the hard stop.
+  The per-case timeout (600 s) stays as the hard stop. Fast calls repeat
+  until the budget runs out, up to 1000 times: with only 10 repeats, the
+  minimum over a 0.3 ms case swung by 20–40% between runs; with the
+  budget filled, ratios moved by at most 8% on the laptop (2026-12-15).
+- **Memory is capped,** per adapter (8G on the laptop, 6G on GitHub) and
+  for all adapters together (14G, 12G), with systemd scopes in one slice.
+  A full run once took the laptop down: one Python process reached 20 GB
+  and the kernel's OOM killer ended the whole session. Now a case beyond
+  the cap kills only its adapter, is recorded as `oom`, and the adapter
+  restarts. The large Grams need more than 6–8G in pySigLib (gradient,
+  N=500) and sigkernel (N=500); that is their limit, reported, and not a
+  failure of the run. On GitHub the cap needs the runner user's systemd
+  manager, started by enabling lingering.
+- **Libraries take turns case by case,** all adapters alive for the
+  whole run, the order rotating from case to case. Run one library after
+  another, each library's times came from its own stretch of time: two
+  GitHub runs on the same CPU model differed by 27% in speed, unevenly
+  over the run, and ratios moved by up to 40%. Taking turns puts a case's
+  timings in the same stretch, so a slowdown shifts every library alike.
 - **Kernels are validated by consensus,** as no library is a trustworthy
   reference there: an output agreeing with another library's is ok, one
   disagreeing with libraries that agree among themselves is a mismatch.
-- **A third mode, `gradient_first`,** for kernels: the gradient with
-  respect to the first input only, as sigkernel's backward pass returns
-  only that. On it, sigkernel's CPU gradients disagree with ours and
-  pySigLib's by about 30%, and with finite differences of sigkernel's own
-  forward by over 100% (`compute_kernel` and `compute_Gram`, 2026-12-15),
-  so they show as mismatches. Its forward values agree, and its CPU
-  solver is Float64 only.
+- **sigkernel is benchmarked forward only.** Its backward pass returns
+  the gradient with respect to the first input only, and that gradient
+  is wrong: it disagrees with ours and pySigLib's by about 30%, and with
+  finite differences of sigkernel's own forward by over 100%
+  (`compute_kernel` and `compute_Gram`, 2026-12-15). Timing it took half
+  the run and compared against a wrong result. A `gradient_first` mode
+  was built for it and dropped with it. Its forward values agree, and
+  its CPU solver is Float64 only.
 - **iisignature has no Linux wheels;** building it needs numpy at build
   time (declared in its adapter), a C++ compiler, and a Python with
   headers, so the Python adapters use uv's Python 3.12.

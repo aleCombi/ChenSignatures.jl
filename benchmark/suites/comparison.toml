@@ -39,7 +39,7 @@ batch = 32
 dyadic_order = 0
 static_kernel = "linear"
 sigma = 1.0
-modes = ["forward", "gradient", "gradient_first"]
+modes = ["forward", "gradient"]
 
 [sig_kernel.sweep]
 N = [50, 100, 500]
@@ -60,7 +60,7 @@ B2 = 32
 dyadic_order = 0
 static_kernel = "linear"
 sigma = 1.0
-modes = ["forward", "gradient", "gradient_first"]
+modes = ["forward", "gradient"]
 
 [sig_gram.sweep]
 N = [50, 100, 500]

@@ -13,31 +13,6 @@ from pathlib import Path
 HARNESS = Path(__file__).resolve().parents[1]
 
 
-@functools.cache
-def memory_wrapper(limit: str | None) -> list[str] | None:
-    """A command prefix that caps an adapter's memory, or None if unavailable.
-
-    Each adapter runs in its own systemd scope with ``MemoryMax`` and no swap:
-    a case that outgrows the cap gets its adapter killed by the kernel, inside
-    that scope only, and is recorded as ``oom``, instead of exhausting the
-    machine's memory.
-    """
-    if not limit or shutil.which("systemd-run") is None:
-        return None
-    prefix = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
-              "-p", f"MemoryMax={limit}", "-p", "MemorySwapMax=0", "--"]
-    try:
-        ok = subprocess.run(prefix + ["true"], capture_output=True, timeout=30).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        ok = False
-    return prefix if ok else None
-
-
-def registry() -> dict[str, list[str]]:
-    with open(HARNESS / "libraries.toml", "rb") as f:
-        return {name: spec["command"] for name, spec in tomllib.load(f).items()}
-
-
 class AdapterError(Exception):
     pass
 
@@ -46,16 +21,63 @@ class OutOfMemory(AdapterError):
     pass
 
 
+@functools.cache
+def memory_wrapper(limit: str | None, group: str | None = None) -> list[str] | None:
+    """A command prefix that caps an adapter's memory, or None if unavailable.
+
+    Each adapter runs in its own systemd scope with ``MemoryMax`` and no swap:
+    a case that outgrows the cap gets its adapter killed by the kernel, inside
+    that scope only, and is recorded as ``oom``, instead of exhausting the
+    machine's memory. With ``group``, the scope goes in that slice, whose own
+    cap (see ``MemoryGroup``) bounds all the adapters together.
+    """
+    if not limit or shutil.which("systemd-run") is None:
+        return None
+    prefix = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+              *([f"--slice={group}"] if group else []),
+              "-p", f"MemoryMax={limit}", "-p", "MemorySwapMax=0", "--"]
+    try:
+        ok = subprocess.run(prefix + ["true"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    return prefix if ok else None
+
+
+class MemoryGroup:
+    """A systemd slice capping the memory of all the run's adapters together.
+
+    Adapters stay alive side by side for the whole run, so the cap per adapter
+    alone would allow their sum; the slice's cap bounds the total.
+    """
+
+    def __init__(self, limit: str):
+        self.name = f"sigbench-{os.getpid()}.slice"
+        self.limit = limit
+        done = subprocess.run(["systemctl", "--user", "set-property", "--runtime", self.name,
+                               f"MemoryMax={limit}", "MemorySwapMax=0"],
+                              capture_output=True, text=True, timeout=30)
+        if done.returncode != 0:
+            raise AdapterError(f"cannot cap total memory at {limit}: {done.stderr.strip()}")
+
+    def close(self):
+        subprocess.run(["systemctl", "--user", "stop", self.name], capture_output=True, timeout=60)
+
+
+def registry() -> dict[str, list[str]]:
+    with open(HARNESS / "libraries.toml", "rb") as f:
+        return {name: spec["command"] for name, spec in tomllib.load(f).items()}
+
+
 class Adapter:
     """A running adapter process, one per library for the whole run."""
 
     def __init__(self, library: str, command: list[str], threads: int, startup_timeout: float,
-                 memory_limit: str | None = None):
+                 memory_limit: str | None = None, group: str | None = None):
         self.library = library
         self._command = [part.replace("{threads}", str(threads)) for part in command]
         self._capped = False
         if memory_limit:
-            prefix = memory_wrapper(memory_limit)
+            prefix = memory_wrapper(memory_limit, group)
             if prefix is None:
                 raise AdapterError(f"cannot cap memory at {memory_limit}: systemd-run --user "
                                    "--scope is not available here (use --memory-limit none)")
@@ -120,6 +142,9 @@ class Adapter:
                     "peak_mem_mb": round(int(fields["VmHWM"].split()[0]) / 1024, 1)}
         except (OSError, IndexError, KeyError, ValueError):
             return {}
+
+    def alive(self) -> bool:
+        return self._proc.poll() is None
 
     def supported(self, case) -> bool:
         s = self.supports.get(case.op)

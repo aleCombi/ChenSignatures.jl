@@ -28,8 +28,7 @@ SUPPORTS = {
     op: {"modes": ["forward", "gradient"], "dtypes": ["Float64", "Float32"], "devices": ["cpu"]}
     for op in ("sig", "logsig")
 } | {
-    op: {"modes": ["forward", "gradient", "gradient_first"], "dtypes": ["Float64", "Float32"],
-         "devices": ["cpu"]}
+    op: {"modes": ["forward", "gradient"], "dtypes": ["Float64", "Float32"], "devices": ["cpu"]}
     for op in ("sig_kernel", "sig_gram")
 }
 
@@ -46,13 +45,13 @@ def static_kernel(p):
     raise ValueError(f"unknown static kernel {p['static_kernel']}")
 
 
-def grad(fn, inputs, first_only):
+def grad(fn, inputs):
     tensors = [torch.from_numpy(a) for a in inputs]
 
     def f():
-        vs = [t.detach().requires_grad_(i == 0 or not first_only) for i, t in enumerate(tensors)]
+        vs = [t.detach().requires_grad_(True) for t in tensors]
         fn(*vs).sum().backward()
-        return [v.grad for v in (vs[:1] if first_only else vs)]
+        return [v.grad for v in vs]
 
     return f, (lambda g: np.concatenate([t.numpy().ravel() for t in g]))
 
@@ -74,7 +73,7 @@ def task(request):
                 return (lambda: chen.sig(X, p["m"])), (lambda y: y.T)
             return (lambda: chen.logsig(X, basis)), (lambda y: y.T)
         fn = (lambda v: ct.sig(v, p["m"])) if op == "sig" else (lambda v: ct.logsig(v, basis))
-        return grad(fn, [x], False)
+        return grad(fn, [x])
 
     kw = {"dyadic_order": p["dyadic_order"], "static_kernel": static_kernel(p)}
     a, b = (load("x"), load("y")) if op == "sig_kernel" else (load("X"), load("Y"))
@@ -88,7 +87,7 @@ def task(request):
         fn = lambda u, v: torch.stack([ct.sig_kernel(u[i], v[i], **kw) for i in range(len(u))])  # noqa: E731
     else:
         fn = lambda u, v: ct.sig_gram(u, v, **kw)  # noqa: E731
-    return grad(fn, [a, b], mode == "gradient_first")
+    return grad(fn, [a, b])
 
 
 if __name__ == "__main__":

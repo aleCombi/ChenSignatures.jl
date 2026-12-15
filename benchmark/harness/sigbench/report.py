@@ -42,20 +42,9 @@ def _status_table(rows):
     return out
 
 
-def known_mismatches() -> dict[str, set[str]]:
-    """Modes in which a library's results are known to be wrong (libraries.toml)."""
-    import tomllib
-    from .adapters import HARNESS
-    with open(HARNESS / "libraries.toml", "rb") as f:
-        return {lib: set(spec.get("known_mismatch", {}).get("modes", []))
-                for lib, spec in tomllib.load(f).items()}
-
-
 def problems(rows) -> list[dict]:
-    """Rows worth reporting: errors, timeouts, out-of-memory, disputes, new mismatches."""
-    known = known_mismatches()
-    return [r for r in rows if r["status"] in ("error", "timeout", "oom", "disputed")
-            or (r["status"] == "mismatch" and r["mode"] not in known.get(r["library"], set()))]
+    """Rows worth reporting: errors, timeouts, out-of-memory, disputes, mismatches."""
+    return [r for r in rows if r["status"] in ("error", "timeout", "oom", "disputed", "mismatch")]
 
 
 def failed(rows) -> bool:
@@ -110,10 +99,6 @@ def markdown(meta: dict, rows: list[dict]) -> str:
             detail = (r.get("error") or f"relative error {r.get('rel_error', '?'):.2e}")
             detail = str(detail).strip().splitlines()[0][:200]
             lines.append(f"- {lib}, `{r['case']}`: {r['status']}: {detail}")
-    known = {lib: modes for lib, modes in known_mismatches().items() if modes}
-    if known:
-        lines += ["", "Known wrong results, reported as mismatch: " + "; ".join(
-            f"{lib} in {', '.join(sorted(m))}" for lib, m in known.items()) + "."]
     lines += ["", f"Cells: our time, and for other libraries their time ÷ ours "
               f"(above 1: {OURS} is faster).", ""]
     for (op, mode, dtype, device), cases in _groups(rows).items():

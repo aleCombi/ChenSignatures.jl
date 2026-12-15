@@ -54,6 +54,9 @@ def main(argv=None):
     r.add_argument("--memory-limit", default="8G",
                    help="memory cap per adapter process (systemd MemoryMax, e.g. 8G); a case "
                         "beyond it is recorded as oom. 'none' disables the cap")
+    r.add_argument("--total-memory-limit", default="14G",
+                   help="memory cap on all adapters together: they stay alive side by side "
+                        "for the whole run. 'none' disables it")
     r.add_argument("--out", help="results folder (default: benchmark/results/<timestamp>)")
     rep = sub.add_parser("report", help="write the Markdown summary and HTML page of a run")
     rep.add_argument("results", help="a run's results folder")
@@ -81,7 +84,8 @@ def main(argv=None):
     out = Path(args.out) if args.out else RESULTS / datetime.now().strftime("%Y%m%d-%H%M%S")
     runner = Runner([lib.strip() for lib in args.libraries.split(",")], out.resolve(),
                     args.threads, args.warmup, args.repeats, args.budget, args.timeout,
-                    None if args.memory_limit.lower() == "none" else args.memory_limit)
+                    None if args.memory_limit.lower() == "none" else args.memory_limit,
+                    None if args.total_memory_limit.lower() == "none" else args.total_memory_limit)
     results = runner.run(cases)
     print()
     print(_summary(results))
