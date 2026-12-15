@@ -21,8 +21,13 @@ COLORS = {"ChenSignatures.jl": "#4063d8", "chen-signatures": "#9558b2", "pySigLi
 
 
 def load_run(directory: Path) -> tuple[dict, list[dict]]:
+    """A run's metadata and rows; for a run cut short, the rows it got to
+    (unvalidated, and marked ``partial`` in the metadata)."""
     meta = json.loads((directory / "run.json").read_text())
-    rows = [json.loads(line) for line in (directory / "results.jsonl").read_text().splitlines()]
+    path = directory / "results.jsonl"
+    if not path.exists() and (directory / "results.partial.jsonl").exists():
+        path, meta = directory / "results.partial.jsonl", {**meta, "partial": True}
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     return meta, rows
 
 
@@ -50,10 +55,11 @@ def problems(rows) -> list[dict]:
     return [r for r in rows if r["status"] in ("error", "timeout", "oom", "disputed", "mismatch")]
 
 
-def failed(rows) -> bool:
-    """A run fails on any problem but running out of memory, which is a
-    library's limit at that size (recorded and reported), not a breakage."""
-    return any(r["status"] != "oom" for r in problems(rows))
+def failed(rows, meta=None) -> bool:
+    """A run fails if it was cut short, or on any problem but running out of
+    memory, which is a library's limit at that size (recorded and reported),
+    not a breakage."""
+    return bool(meta and meta.get("partial")) or any(r["status"] != "oom" for r in problems(rows))
 
 
 def _groups(rows):
@@ -70,7 +76,9 @@ def _params_text(row):
                      if not (k == "sigma" and row["params"].get("static_kernel") == "linear"))
 
 
-TIMES = ("first_ms", "min_ms", "median_ms", "mem_mb", "peak_mem_mb")
+# Not published: absolute times, and what reveals them (the repeat count is
+# about the time budget over the time of one call), and memory.
+TIMES = ("first_ms", "min_ms", "median_ms", "repeats", "mem_mb", "peak_mem_mb")
 
 
 def ratio(cell, ours) -> float | None:
@@ -111,6 +119,8 @@ def markdown(meta: dict, rows: list[dict], absolute: bool = False) -> str:
     m = meta["machine"]
     cap = meta.get("memory_limit")
     lines = [f"## Benchmarks: {meta['started'][:16].replace('T', ' ')} UTC", "",
+             *(["**This run was cut short: the rows below are those it got to, "
+                "not validated.**", ""] if meta.get("partial") else []),
              f"{m.get('cpu', '?')}, {meta['threads']} thread(s); min over repeats"
              + (f"; memory capped at {cap} per library." if cap else "."), "",
              "| Library | Version | ok | mismatch | error / timeout | out of memory | unsupported |",
@@ -353,4 +363,4 @@ def write(result_dir: Path, markdown_out: Path | None = None, html_out: Path | N
                 history.append(load_run(d))
         html_out.parent.mkdir(parents=True, exist_ok=True)
         html_out.write_text(html_page(meta, rows, history, absolute))
-    return not failed(rows)
+    return not failed(rows, meta)

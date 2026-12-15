@@ -1,7 +1,7 @@
 name: Benchmarks
 
 # The comparison suite against the latest release of every library, on CPU.
-# Ratios are measured within this one job; see docs/modules/benchmark.md.
+# Ratios are measured within one job; see docs/modules/benchmark.md.
 on:
   schedule:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC; off the hour, which is busiest
@@ -13,22 +13,23 @@ on:
         description: "Suite in benchmark/suites/"
         default: "comparison"
 
-# Shared with Documentation.yml: both push to gh-pages.
-concurrency:
-  group: docs
-  cancel-in-progress: false
-
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  compare:
+  # Runs the latest release of every library, built from source for some: no
+  # write access, and no stored credentials.
+  run:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
       SUITE: ${{ github.event.inputs.suite || 'comparison' }}
+    outputs:
+      ok: ${{ steps.report.outputs.ok }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: julia-actions/setup-julia@v3
         with:
@@ -65,34 +66,63 @@ jobs:
         run: |
           uv run sigbench run ../suites/$SUITE.toml --threads 1 \
             --memory-limit 6G --total-memory-limit 12G --out ../results/run
-          # Inputs and outputs are large and reproducible: keep the results only.
-          rm -rf ../results/run/inputs ../results/run/outputs
 
+      # The summary and the artifact are the published form, ratios only, also
+      # for a run that failed or was cut short.
       - name: Report
         id: report
+        if: always()
         working-directory: benchmark/harness
         run: |
           set +e
-          uv run sigbench report ../results/run --markdown ../results/summary.md
+          uv run sigbench report ../results/run --markdown ../results/summary.md \
+            --public ../results/public
           echo "ok=$([ $? -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           cat ../results/summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: benchmark-results
-          path: benchmark/results/run
+          path: benchmark/results/public
 
-      # Passing runs of the comparison suite join the history on gh-pages,
-      # and the report page at /benchmarks/ is rebuilt from it.
+      - name: Fail on problems
+        if: steps.report.outputs.ok != 'true'
+        run: |
+          echo "::error::Benchmark problems: errors, timeouts, disputes, mismatches or a run cut short; see the summary."
+          exit 1
+
+  # Passing runs of the comparison suite join the history on gh-pages, and the
+  # page at /benchmarks/ is rebuilt from it. Short, as it holds the lock it
+  # shares with Documentation.yml, which also pushes to gh-pages.
+  publish:
+    needs: run
+    if: needs.run.outputs.ok == 'true' && (github.event.inputs.suite || 'comparison') == 'comparison'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: docs
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: benchmark-results
+          path: benchmark/results/public
+
       - name: Publish
-        if: steps.report.outputs.ok == 'true' && env.SUITE == 'comparison'
         run: |
           git fetch origin gh-pages
           git worktree add ../pages gh-pages
           run_id="$(date -u +%Y-%m-%dT%H%M)"
-          # Published: ratios only, no absolute times (see report.py).
-          (cd benchmark/harness && uv run sigbench report ../results/run \
-            --public ../../../pages/benchmarks/data/$run_id \
+          mkdir -p ../pages/benchmarks/data
+          cp -r benchmark/results/public ../pages/benchmarks/data/$run_id
+          (cd benchmark/harness && uv run sigbench report ../../../pages/benchmarks/data/$run_id \
             --html ../../../pages/benchmarks/index.html \
             --history ../../../pages/benchmarks/data)
           cd ../pages
@@ -101,9 +131,3 @@ jobs:
           git add benchmarks
           git commit -m "Benchmarks: run $run_id"
           git push origin gh-pages
-
-      - name: Fail on problems
-        if: steps.report.outputs.ok != 'true'
-        run: |
-          echo "::error::Benchmark problems: errors, timeouts, disputes or new mismatches; see the summary."
-          exit 1

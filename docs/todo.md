@@ -76,4 +76,9 @@ answer goes to design.md and the entry is deleted. -->
   than a loop of our single-pair calls, where our `sig_gram`, which
   solves pairs together in SIMD lanes, is 2.7x faster than its Gram
   (2026-12-15, `benchmark/suites/comparison.toml`).
+- **The AD backends in the regression suite.** The same gradients through
+  Zygote, Enzyme and Mooncake, as a `backend` parameter in
+  `benchmark/benchmarks.jl`: all three are meant to reach the same
+  handwritten adjoints, so their times should match up to each backend's
+  overhead. The harness uses Zygote only.
 - **Neural and rough CDEs.**

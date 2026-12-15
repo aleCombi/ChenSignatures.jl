@@ -98,3 +98,21 @@ def test_public_rows_carry_ratios_not_times():
     assert all(not set(TIMES) & r.keys() and "output" not in r for r in pub)
     assert pub[1]["ratio"] == 2.5 and "ratio" not in pub[0] and "ratio" not in pub[2]
     assert ratio(pub[1], pub[0]) == ratio(rows[1], rows[0]) == 2.5
+
+
+def test_consensus_counts_one_implementation_once(tmp_path):
+    from sigbench.run import consensus
+    impl = {"jl": "chen", "py": "chen"}.get
+    same = lambda lib: impl(lib, lib)  # noqa: E731
+    # Our two front ends agree with each other only: nothing independent confirms them.
+    by, rows = _rows(tmp_path, {"jl": [1.0, 2.0], "py": [1.0, 2.0]})
+    consensus(rows, 1e-9, same)
+    assert by["jl"]["status"] == by["py"]["status"] == "unvalidated"
+    # An independent library disagreeing with both: no two implementations agree.
+    by, rows = _rows(tmp_path, {"jl": [1.0, 2.0], "py": [1.0, 2.0], "other": [1.0, 2.5]})
+    consensus(rows, 1e-9, same)
+    assert {r["status"] for r in rows} == {"disputed"}
+    # An independent library agreeing: all ok.
+    by, rows = _rows(tmp_path, {"jl": [1.0, 2.0], "py": [1.0, 2.0], "other": [1.0, 2.0]})
+    consensus(rows, 1e-9, same)
+    assert {r["status"] for r in rows} == {"ok"}

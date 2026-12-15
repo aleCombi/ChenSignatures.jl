@@ -21,11 +21,19 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   `adapters/julia/adapter.jl`.
 - **Published results live on `gh-pages` under `/benchmarks/`,** outside
   Documenter's version folders, which `deploydocs` leaves alone.
-  `Benchmarks.yml` and `Documentation.yml` share one concurrency group, so
-  they never push to `gh-pages` at once.
+  `Benchmarks.yml` runs the libraries in a job with read-only access and
+  no stored credentials, as it installs and runs their latest releases,
+  some built from source; a separate short job publishes, with write
+  access and the concurrency group it shares with `Documentation.yml`, so
+  the two never push to `gh-pages` at once and the docs never wait for a
+  benchmark run.
 
 ## Invariants
 
+- **Our version is the package version and the commit.** The Julia
+  adapter runs the repo's code, ahead of the last release on `master`, so
+  it reports both (`git describe`), and a run of `master` is not mistaken
+  for the release.
 - **Case names are built from parameters only and never change.** A name
   such as `sig/N=1000/d=5/m=4/batch=32/gradient/Float64/cpu` keys the
   history on `gh-pages` and the AirspeedVelocity results; renaming one
@@ -54,14 +62,20 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   file.** It is against what users would install today. A library that
   fails to install or run, or whose results stop matching, is recorded as
   `error` or `mismatch` while the others still run; the workflow then ends
-  red, and nothing is published from that run.
+  red, and nothing is published from that run. What would change it: a
+  library breaking so often that pinning it is cheaper than following it.
 
 - **References: iisignature for `sig` and `logsig`, consensus for
   kernels.** iisignature is independent of us and runs only in Float64;
   Float32 results are checked against its Float64 output. No library is a
   trustworthy reference for kernels, so an output agreeing with another
-  library's is ok, and one disagreeing with libraries that agree among
-  themselves is a mismatch.
+  implementation's is ok, and one disagreeing with implementations that
+  agree among themselves is a mismatch. ChenSignatures.jl and
+  chen-signatures are one implementation (`implementation` in
+  `libraries.toml`), so they never validate each other: for kernel
+  gradients pySigLib is the only independent check, and where it is out
+  of memory our results stay unvalidated. What would change it: an exact
+  or independent reference for the PDE kernel.
 
 - **Tolerances catch wrong results; they do not rank precision.** Float64
   forward 1e-9, Float64 gradient 1e-5, Float32 1e-4; the error is
@@ -69,7 +83,7 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   is the least precise: against ForwardDiff its `sig` gradient is off by
   about 3e-8 (N=200, d=3, m=4) and its `logsig` gradient by about 2e-6
   (N=1000, d=5, m=2), where ours and pySigLib's are within 1e-14
-  (2026-12-15).
+  (2026-12-15). What would change it: a more precise reference.
 
 - **A time budget per case (2 s), with up to 1000 repeats.** A slow call
   gets fewer warm-ups and repeats, down to one, so a slow library such as
@@ -77,18 +91,23 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   budget runs out. With only 10 repeats, the minimum over a 0.3 ms case
   swung by 20–40% between runs; with the budget filled, ratios moved by
   at most 8% between laptop runs (2026-12-15). The time reported is the
-  minimum over repeats.
+  minimum over repeats. What would change it: runs too long for the
+  schedule, or ratios that still move by more than about 10%.
 
 - **Memory is capped per adapter and for all adapters together.** Each
   adapter runs in its own systemd scope (8G on the laptop, 6G on GitHub),
   all of them in one slice (14G, 12G), without swap. A full run once took
   the laptop down: one Python process reached 20 GB and the kernel's OOM
-  killer ended the whole session. Now a case beyond the cap kills only its
-  adapter, is recorded as `oom`, and the adapter restarts. `oom` is
-  reported but does not fail the run: it is a library's limit at that
-  size (pySigLib's Gram gradient and sigkernel's Gram at N=500). On
-  GitHub the caps need the runner user's systemd manager, started by
-  enabling lingering.
+  killer ended the whole session. Now a case beyond its adapter's cap
+  kills that adapter (its whole process group), is recorded as `oom`, and
+  the adapter restarts. `oom` is reported but does not fail the run: it
+  is a library's limit at that size (pySigLib's Gram gradient and
+  sigkernel's Gram at N=500). The total cap can instead kill whichever
+  adapter is largest, idle or not; that is recorded as an `error`, which
+  fails the run, as it means the caps are too tight, not that the library
+  is. On GitHub the caps need the runner user's systemd manager, started
+  by enabling lingering. What would change it: libraries whose large
+  cases fit, or a machine with more memory.
 
 - **Libraries take turns case by case,** all adapters alive for the whole
   run, the order rotating from case to case. Run one library after
@@ -96,8 +115,10 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   GitHub runs on the same CPU model differed by 27% in speed, unevenly
   over the run, and ratios moved by up to 40% (2026-12-15). Taking turns
   puts a case's timings in the same stretch, so a slowdown shifts every
-  library alike. Rejected: one library at a time, which used less memory
-  but let the machine's state bias the ratios.
+  library alike; between two interleaved laptop runs ratios against
+  pySigLib moved by at most 7%. Rejected: one library at a time, which
+  used less memory but let the machine's state bias the ratios. What
+  would change it: memory too tight for all adapters at once.
 
 - **sigkernel is benchmarked forward only.** Its backward pass returns
   the gradient with respect to the first input only, and that gradient is
@@ -111,20 +132,27 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   run's thread count (1 by default): Julia's threads and BLAS, torch,
   OpenMP, MKL; checked by CPU time over wall time, 1.00 for every library
   (2026-12-15). Multithreaded and GPU comparisons are separate questions.
+  What would change it: a question about scaling with threads.
 
 - **iisignature is built from source.** It has no Linux wheels; building
   it needs numpy at build time (declared in its adapter), a C++ compiler
   and a Python with headers, so the Python adapters use uv's Python 3.12.
+  What would change it: iisignature publishing Linux wheels.
 
 - **Only ratios are published; absolute times stay on the laptop.** The
-  GitHub job summary, the page and the history on `gh-pages` carry ratios,
-  statuses, versions and the CPU model; local reports add our absolute
-  times with `--absolute`. On a shared runner an absolute time says little,
+  GitHub job summary, the run's artifact, the page and the history on
+  `gh-pages` carry ratios, statuses, versions and the CPU model; not the
+  times, nor what gives them away (the repeat count, which is about the
+  time budget over one call's time), nor memory. Local reports add our
+  absolute times with `--absolute`. On a shared runner an absolute time says little,
   and the ratios are what the comparison is for. GitHub's runners come with
   several CPUs (AMD EPYC 9V74, Intel Xeon 6975P in one evening of runs,
   2026-12-15), and ratios differ between them for real: pySigLib's `sig`
-  at m=6 was 0.34 of our time on the Xeon and 0.63 on the EPYC.
+  at m=6 was 0.34 of our time on the Xeon and 0.63 on the EPYC. What would
+  change it: a dedicated machine, whose absolute times would mean something.
 
 - **The report is static HTML with matplotlib SVG plots,** rebuilt from
   the history on `gh-pages` by each passing run: no JavaScript framework,
   no server. The same command renders a laptop run to a local folder.
+  What would change it: a page that needs interaction static plots cannot
+  give.

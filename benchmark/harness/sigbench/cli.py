@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import signal
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +33,10 @@ def _summary(results: Path) -> str:
     lines.append("\nmin over repeats; ? = nothing to check against; "
                  "DISPUTED = no two libraries agree")
     return "\n".join(lines)
+
+
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
 
 
 def main(argv=None):
@@ -90,6 +95,9 @@ def main(argv=None):
                     args.threads, args.warmup, args.repeats, args.budget, args.timeout,
                     None if args.memory_limit.lower() == "none" else args.memory_limit,
                     None if args.total_memory_limit.lower() == "none" else args.total_memory_limit)
+    # A cancelled job or a timeout sends SIGTERM: exit through the cleanup (the
+    # adapters, the memory slice) as for Ctrl-C, instead of dying on the spot.
+    signal.signal(signal.SIGTERM, _interrupt)
     results = runner.run(cases)
     print()
     print(_summary(results))

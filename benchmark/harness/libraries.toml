@@ -1,8 +1,11 @@
 # How to start each library's adapter. Paths are relative to this file's folder.
-# {threads} is replaced by the run's thread count.
+# {threads} is replaced by the run's thread count. Libraries sharing an
+# `implementation` (a wrapper and what it wraps) count as one in consensus
+# validation.
 
 ["ChenSignatures.jl"]
 command = ["julia", "--project=adapters/julia", "--threads={threads}", "adapters/julia/adapter.jl"]
+implementation = "ChenSignatures"
 
 [iisignature]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/iisignature",
@@ -15,11 +18,9 @@ command = ["uv", "run", "--quiet", "--project", "adapters/python/pysiglib",
 [sigkernel]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/sigkernel",
            "python", "adapters/python/sigkernel/adapter.py"]
-# Forward only: its CPU gradients are wrong. They disagree with finite
-# differences of its own forward pass (by over 100%) and with ChenSignatures.jl
-# and pySigLib (by about 30%), for compute_kernel and compute_Gram (2026-12-15),
-# so timing them would compare against a wrong result.
+# Forward only: its gradients are wrong (docs/modules/benchmark.md).
 
 ["chen-signatures"]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/chen",
            "python", "adapters/python/chen/adapter.py"]
+implementation = "ChenSignatures"  # the Python wrapper of ChenSignatures.jl

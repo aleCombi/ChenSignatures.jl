@@ -1,5 +1,5 @@
 # The comparison suite: a typical case per operation, and sweeps that vary one
-# parameter at a time around it. Run at 1 thread and at the machine's threads.
+# parameter at a time around it. Run at 1 thread (see docs/modules/benchmark.md).
 
 [sig.base]
 N = 1000

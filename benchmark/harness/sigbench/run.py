@@ -17,16 +17,12 @@ from pathlib import Path
 import numpy as np
 
 from . import inputs as inputs_mod
-from .adapters import Adapter, AdapterError, MemoryGroup, OutOfMemory, registry
+from .adapters import Adapter, AdapterError, MemoryGroup, OutOfMemory, implementations, registry
 from .cases import Case
 from .ops import OPERATIONS, expected_shape
 
-# Largest |output - reference| / max|reference| accepted, by dtype and mode.
-# A tolerance catches wrong results; it does not rank precision (the error is
-# recorded either way). Gradients are looser because the reference is less
-# precise there: against ForwardDiff, iisignature's sig gradient is off by
-# about 3e-8 (N=200, d=3, m=4) and its logsig gradient by about 2e-6 (N=1000,
-# d=5, m=2), where ChenSignatures and pySigLib are within 1e-14 (2026-12-15).
+# Largest |output - reference| / max|reference| accepted, by dtype and mode
+# (why these values: docs/modules/benchmark.md).
 TOLERANCE = {("Float64", "forward"): 1e-9, ("Float64", "gradient"): 1e-5,
              ("Float32", "forward"): 1e-4, ("Float32", "gradient"): 1e-4}
 
@@ -56,13 +52,16 @@ def relative_error(y: np.ndarray, ref: np.ndarray) -> float:
     return float(np.max(np.abs(y - ref))) / scale
 
 
-def consensus(rows: list[dict], tolerance: float) -> None:
+def consensus(rows: list[dict], tolerance: float, implementation=lambda lib: lib) -> None:
     """Validate outputs against each other, for operations with no reference.
 
-    An output agreeing with at least one other library's is ``ok``. One that
-    agrees with none, while some other libraries agree among themselves, is a
-    ``mismatch``. When no two outputs agree it is ``disputed``: a disagreement
-    no one can settle. A lone output stays ``unvalidated``.
+    Only agreement between different implementations counts: a library and
+    its wrapper (``implementation`` maps both to the same name) are one vote.
+    An output agreeing with another implementation's is ``ok``. One that
+    agrees with none, while other implementations agree among themselves, is
+    a ``mismatch``. When no two implementations agree it is ``disputed``: a
+    disagreement no one can settle. With a single implementation the outputs
+    stay ``unvalidated``.
     """
     done = [r for r in rows if r["status"] == "unvalidated"]
     outputs = {r["library"]: np.load(r["output"]) for r in done}
@@ -74,14 +73,15 @@ def consensus(rows: list[dict], tolerance: float) -> None:
                 scale = max(float(np.max(np.abs(outputs[a]))), float(np.max(np.abs(outputs[b])))) or 1.0
                 err = float(np.max(np.abs(outputs[a] - outputs[b]))) / scale
                 errors[a][b] = errors[b][a] = err
-                if err <= tolerance:
+                if err <= tolerance and implementation(a) != implementation(b):
                     agree[a].append(b)
                     agree[b].append(a)
     any_pair = any(agree.values())
+    independent = len({implementation(lib) for lib in outputs}) >= 2
     for r in done:
         lib = r["library"]
         r["errors_vs"] = errors[lib]
-        if len(outputs) < 2:
+        if not independent:
             continue
         if agree[lib]:
             r["status"], r["agrees_with"] = "ok", agree[lib]
@@ -111,6 +111,7 @@ class Runner:
         if unknown:
             raise ValueError(f"unknown libraries {unknown}; known: {sorted(known)}")
         self.commands = {lib: known[lib] for lib in libraries}
+        self.implementation = implementations()
         self.out, self.threads, self.warmup, self.repeats = out, threads, warmup, repeats
         self.budget, self.timeout, self.memory_limit, self.log = budget, timeout, memory_limit, log
         self.total_memory_limit = total_memory_limit if memory_limit else None
@@ -144,9 +145,17 @@ class Runner:
                    "params": case.params, "inputs": {k: str(v) for k, v in inputs.items()},
                    "output": str(output), "warmup": self.warmup, "repeats": self.repeats,
                    "budget_s": self.budget}
+        group_ooms = self.group.ooms() if self.group else 0
+        a.reset_peak()
         try:
             reply = a.run(request, self.timeout)
         except OutOfMemory as e:
+            if self.group and self.group.ooms() > group_ooms:
+                # The total cap, not its own: the harness's limits are too tight
+                # for the libraries alive together, which is not this library's doing.
+                return {**row, "status": "error",
+                        "error": f"killed by the total memory cap ({self.total_memory_limit}) "
+                                 f"while under its own ({self.memory_limit}): raise the total cap"}
             return {**row, "status": "oom", "error": f"{e} ({self.memory_limit})"}
         except TimeoutError as e:
             return {**row, "status": "timeout", "error": str(e)}
@@ -221,7 +230,7 @@ class Runner:
             ref = OPERATIONS[case.op].reference
             tol = TOLERANCE[(case.dtype, case.mode)]
             if ref == "consensus":
-                consensus(list(libs.values()), tol)
+                consensus(list(libs.values()), tol, lambda lib: self.implementation.get(lib, lib))
             else:
                 ref_id = Case(case.op, case.params, case.mode, "Float64", "cpu").id
                 ref_row = by_case.get(ref_id, {}).get(ref)

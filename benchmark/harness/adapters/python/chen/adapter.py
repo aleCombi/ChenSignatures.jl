@@ -84,7 +84,10 @@ def task(request):
         A, B = julia_layout(a), julia_layout(b)
         return (lambda: chen.sig_gram(A, B, **kw)), (lambda y: y)
     if op == "sig_kernel":
-        fn = lambda u, v: torch.stack([ct.sig_kernel(u[i], v[i], **kw) for i in range(len(u))])  # noqa: E731
+        # unbind, whose backward stacks once, rather than u[i], whose backward
+        # builds a full-size tensor per pair.
+        fn = lambda u, v: torch.stack([ct.sig_kernel(p, q, **kw)  # noqa: E731
+                                       for p, q in zip(u.unbind(0), v.unbind(0))])
     else:
         fn = lambda u, v: ct.sig_gram(u, v, **kw)  # noqa: E731
     return grad(fn, [a, b])
