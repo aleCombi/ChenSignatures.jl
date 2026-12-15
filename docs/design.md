@@ -19,9 +19,8 @@ and any rules it adds to [metadoc.md](metadoc.md).
   thin wrapper. All computation happens in Julia, reached through the C
   entry points in `ChenSignatures.PyAPI` (`src/python_api.jl`); Python holds
   no math.
-- **The user documentation** is `docs/src/`, built by Documenter. The
-  Documentation workflow deploys each `master` build to GitHub Pages as
-  an artifact, so the site always shows `master`. The other files in
+- **The user documentation** is `docs/src/`, built by Documenter and
+  served by GitHub Pages from the `gh-pages` branch. The other files in
   `docs/` are internal and are not published.
 
 ## Invariants
@@ -67,6 +66,16 @@ and any rules it adds to [metadoc.md](metadoc.md).
   CI covers the GPU code without a GPU. JLArrays checks bounds that
   `@inbounds` hides on a real GPU, which has already caught an
   out-of-bounds read.
+
+- **Versioned docs, the Documenter standard.** `deploydocs` pushes every
+  build to `gh-pages`: `master` to `dev/`, each release tag to its own
+  version folder, and `stable/` to the latest release, where the site's
+  root redirects. Readers of a release see docs that match it.
+  Rejected: deploying the `master` build as a Pages artifact, which the
+  repo did until 2026-12-15; it showed unreleased docs to users of the
+  last release and left `gh-pages` unserved. Source: Documenter's
+  "Hosting Documentation" guide. What would change it: Documenter or
+  GitHub Pages changing what is standard.
 
 - **The Python wrapper starts libjulia itself, without juliacall.** Python
   calls precompiled `@cfunction` entry points with raw pointers. This

@@ -1,7 +1,8 @@
 # ChenSignatures.jl
 
 [![CI](https://github.com/aleCombi/ChenSignatures.jl/actions/workflows/CI.yml/badge.svg?branch=master)](https://github.com/aleCombi/ChenSignatures.jl/actions/workflows/CI.yml?query=branch%3Amaster)
-[![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://aleCombi.github.io/ChenSignatures.jl)
+[![Docs: stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://aleCombi.github.io/ChenSignatures.jl/stable/)
+[![Docs: dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://aleCombi.github.io/ChenSignatures.jl/dev/)
 
 Fast path signatures, log-signatures and signature kernels in Julia,
 differentiable with Zygote, Enzyme and Mooncake, with GPU Gram matrices
