@@ -1,0 +1,32 @@
+# The comparison suite: a typical case per operation, and sweeps that vary one
+# parameter at a time around it. Run at 1 thread and at the machine's threads.
+
+[sig.base]
+N = 1000
+d = 5
+m = 4
+batch = 32
+modes = ["forward", "gradient"]
+
+[sig.sweep]
+N = [100, 1000, 10000]
+d = [2, 5, 10]
+m = [2, 4, 6]
+batch = [1, 32, 256]
+
+[[sig.case]]
+name = "base in Float32"
+dtypes = ["Float32"]
+
+[logsig.base]
+N = 1000
+d = 5
+m = 4
+batch = 32
+modes = ["forward", "gradient"]
+
+[logsig.sweep]
+N = [100, 1000, 10000]
+d = [2, 5, 10]
+m = [2, 4, 5]
+batch = [1, 32, 256]

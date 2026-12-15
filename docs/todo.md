@@ -20,11 +20,12 @@ for its entry may have a plan in docs/plans/<item>.md. -->
 <!-- Each: the question, and what it blocks. When it is answered, the
 answer goes to design.md and the entry is deleted. -->
 
-- **Why is the GPU Gram less accurate in Float32 than it could be?** Its
-  relative error is about 5e-6, where another GPU implementation reaches
-  about 2e-7 on the same inputs (measured 2026-11-22). Accumulating in
-  higher precision is the first suspect. Blocks recommending Float32 for
-  the GPU Gram.
+- **Why are our Float32 results less accurate than they could be?** The
+  GPU Gram's relative error is about 5e-6, where another GPU implementation
+  reaches about 2e-7 on the same inputs (2026-11-22). On the CPU, our
+  Float32 `sig` gradient (N=200, d=3, m=6) is off by 1.9e-6 against
+  pySigLib's 4.0e-7 (2026-12-15). Accumulating in higher precision is the
+  first suspect. Blocks recommending Float32.
 
 ## Later
 
@@ -47,4 +48,10 @@ answer goes to design.md and the entry is deleted. -->
 - **Faster linear-kernel GPU backward.** The RBF backward scatters its
   adjoint contributions in shared memory instead of recomputing
   neighbouring coefficients; the same trick may speed up the linear one.
+- **Faster gradients for `sig` and `logsig`.** pySigLib's gradients are
+  1.4-1.8x faster than ours on the comparison suite (N=1000, d=5, m=4,
+  batch 32, 1 thread), 3x at m=6, and up to 2.6x on small problems at 4
+  threads, where threading overhead likely dominates; ours are 2x faster
+  at N=10000 (2026-12-15, `benchmark/suites/comparison.toml`). Forward
+  passes lead or tie, except m=6 (1.7x) and `logsig` at d=2 (2.8x).
 - **Neural and rough CDEs.**

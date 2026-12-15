@@ -225,9 +225,11 @@ concurrency group so they never push to `gh-pages` at once.
   Float64 output.
 - **Tolerances**, by dtype and mode, catch wrong results rather than rank
   precision (the error is recorded either way): Float64 forward 1e-9,
-  Float64 gradient 1e-6, Float32 1e-4. Gradients are looser because
-  iisignature's `sig` gradient is accurate to about 3e-8 against
-  ForwardDiff, where ours is about 1e-14 (N=200, d=3, m=4; 2026-12-15).
+  Float64 gradient 1e-5, Float32 1e-4. Gradients are looser because
+  iisignature's backprop is the least precise of the three: against
+  ForwardDiff its `sig` gradient is off by about 3e-8 (N=200, d=3, m=4)
+  and its `logsig` gradient by about 2e-6 (N=1000, d=5, m=2), where ours
+  and pySigLib's are within 1e-14 (2026-12-15).
 - **Slow libraries:** each case has a time budget (2 s by default). A
   slow call gets fewer warm-ups and repeats, down to one timed call, so
   a slow library such as iisignature costs about two calls per case.

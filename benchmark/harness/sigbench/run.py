@@ -22,10 +22,11 @@ from .ops import OPERATIONS, expected_shape
 
 # Largest |output - reference| / max|reference| accepted, by dtype and mode.
 # A tolerance catches wrong results; it does not rank precision (the error is
-# recorded either way). Gradients are looser because references differ there:
-# iisignature's sig gradient is accurate to about 3e-8 against ForwardDiff,
-# ChenSignatures' to about 1e-14 (N=200, d=3, m=4; 2026-12-15).
-TOLERANCE = {("Float64", "forward"): 1e-9, ("Float64", "gradient"): 1e-6,
+# recorded either way). Gradients are looser because the reference is less
+# precise there: against ForwardDiff, iisignature's sig gradient is off by
+# about 3e-8 (N=200, d=3, m=4) and its logsig gradient by about 2e-6 (N=1000,
+# d=5, m=2), where ChenSignatures and pySigLib are within 1e-14 (2026-12-15).
+TOLERANCE = {("Float64", "forward"): 1e-9, ("Float64", "gradient"): 1e-5,
              ("Float32", "forward"): 1e-4, ("Float32", "gradient"): 1e-4}
 
 
