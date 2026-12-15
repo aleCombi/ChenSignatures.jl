@@ -160,11 +160,24 @@ def _svg(fig) -> str:
     return text[text.index("<svg"):]
 
 
+def _ratio_axis(ax):
+    """Log y-axis of ratios, labelled 0.5×, 1×, 2× rather than in powers of ten."""
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+    ax.axhline(1, color="black", linewidth=0.8)
+    ax.set_yscale("log")
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(min(lo, 0.8), max(hi, 1.25))
+    ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:g}×"))
+    ax.yaxis.set_minor_formatter(NullFormatter())
+    ax.set_ylabel("their time ÷ ours")
+
+
 def _sweep_plot(title, axis, points, libs):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(4.2, 3.0))
+    fig, ax = plt.subplots(figsize=(3.6, 2.6))
     for lib in libs:
         if lib == OURS:
             continue
@@ -176,13 +189,14 @@ def _sweep_plot(title, axis, points, libs):
                 ys.append(theirs["min_ms"] / ours["min_ms"])
         if xs:
             ax.plot(xs, ys, marker="o", color=COLORS.get(lib, "gray"), label=lib)
-    ax.axhline(1, color="black", linewidth=0.8)
-    ax.set_yscale("log")
+    values = [v for v, _ in points]
+    if min(values) > 0 and max(values) / min(values) >= 20:
+        ax.set_xscale("log")
+    ax.set_xticks(values, [f"{v:g}" for v in values])
+    ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xlabel(axis)
-    ax.set_ylabel("their time ÷ ours")
+    _ratio_axis(ax)
     ax.set_title(title, fontsize=9)
-    if ax.lines[1:]:
-        ax.legend(fontsize=7)
     return _svg(fig)
 
 
@@ -204,16 +218,13 @@ def _history_plot(history, op, mode, libs):
                 series[lib].append((meta["started"][:10], r["min_ms"] / ours["min_ms"]))
     if not any(len(v) > 1 for v in series.values()):
         return ""
-    fig, ax = plt.subplots(figsize=(4.2, 3.0))
+    fig, ax = plt.subplots(figsize=(3.6, 2.6))
     for lib, points in series.items():
         ax.plot([p[0] for p in points], [p[1] for p in points], marker="o",
                 color=COLORS.get(lib, "gray"), label=lib)
-    ax.axhline(1, color="black", linewidth=0.8)
-    ax.set_yscale("log")
-    ax.set_ylabel("their time ÷ ours")
-    ax.set_title(f"{op}, {mode}: base case over time", fontsize=9)
+    _ratio_axis(ax)
+    ax.set_title("base case over time", fontsize=9)
     ax.tick_params(axis="x", rotation=45, labelsize=7)
-    ax.legend(fontsize=7)
     return _svg(fig)
 
 
@@ -262,13 +273,15 @@ def html_page(meta: dict, rows: list[dict], history=()) -> str:
     for (op, mode, dtype, device), cases in groups.items():
         if dtype != "Float64" or device != "cpu":
             continue
-        plots = [_sweep_plot(f"{op}, {mode}: varying {axis}", axis, points, libs)
+        plots = [_sweep_plot(f"varying {axis}", axis, points, libs)
                  for axis, points in _sweeps(cases).items()]
         hist = _history_plot(history, op, mode, libs) if history else ""
         if plots or hist:
             parts.append(f"<h3>{html.escape(op)}, {html.escape(mode)}</h3><div class='plots'>"
                          + "".join(plots) + hist + "</div>")
     body = _md_table_to_html(markdown(meta, rows))
+    key = "".join(f'<span style="--c:{COLORS.get(lib, "gray")}">{html.escape(lib)}</span>'
+                  for lib in libs if lib != OURS)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -279,14 +292,20 @@ body {{ font-family: system-ui, sans-serif; max-width: 1100px; margin: 2rem auto
 table {{ border-collapse: collapse; margin: .5rem 0 1.5rem; font-size: .85rem; }}
 th, td {{ border: 1px solid #d0d7de; padding: .25rem .5rem; text-align: right; }}
 th:first-child, td:first-child {{ text-align: left; }}
-.plots {{ display: flex; flex-wrap: wrap; gap: 1rem; }}
-.plots svg {{ width: 340px; height: auto; }}
+.plots {{ display: flex; flex-wrap: wrap; gap: .8rem; }}
+.plots svg {{ width: 255px; height: auto; }}
 .problem {{ color: #9a3412; font-size: .85rem; }}
+.key {{ display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .9rem; position: sticky; top: 0;
+        background: white; padding: .4rem 0; border-bottom: 1px solid #d0d7de; }}
+.key span::before {{ content: ""; display: inline-block; width: .8rem; height: .8rem;
+                     margin-right: .35rem; vertical-align: -.1rem; border-radius: 50%;
+                     background: var(--c); }}
 </style></head><body>
 <h1>ChenSignatures.jl benchmarks</h1>
 <p>{html.escape(METHOD)}</p>
 <h2>Sweeps</h2>
 <p>Each plot varies one parameter around the base case; above the line, {OURS} is faster.</p>
+<div class="key">{key}</div>
 {''.join(parts)}
 {body}
 </body></html>"""
