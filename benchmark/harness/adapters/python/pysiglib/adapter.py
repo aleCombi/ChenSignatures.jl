@@ -25,15 +25,49 @@ torch.set_num_threads(THREADS)
 DTYPES = {"Float64": np.float64, "Float32": np.float32}
 SUPPORTS = {
     op: {"modes": ["forward", "gradient"], "dtypes": ["Float64", "Float32"], "devices": ["cpu"]}
-    for op in ("sig", "logsig")
+    for op in ("sig", "logsig", "sig_kernel", "sig_gram")
 }
+
+
+def static_kernel(p):
+    if p["static_kernel"] == "linear":
+        return pysiglib.LinearKernel()
+    if p["static_kernel"] == "rbf":
+        # pySigLib's RBF is exp(-|a-b|^2 / sigma): its sigma is our 2 sigma^2.
+        return pysiglib.RBFKernel(2 * p["sigma"] ** 2)
+    raise ValueError(f"unknown static kernel {p['static_kernel']}")
+
+
+def kernel_task(request, load):
+    p, op, mode = request["params"], request["op"], request["mode"]
+    a, b = (load("x"), load("y")) if op == "sig_kernel" else (load("X"), load("Y"))
+    kw = {"dyadic_order": p["dyadic_order"], "static_kernel": static_kernel(p), "n_jobs": THREADS}
+    if mode == "forward":
+        fn = pysiglib.sig_kernel if op == "sig_kernel" else pysiglib.sig_kernel_gram
+        return (lambda: fn(a, b, **kw)), (lambda y: y)
+    tfn = pt.sig_kernel if op == "sig_kernel" else pt.sig_kernel_gram
+    at, bt = torch.from_numpy(a), torch.from_numpy(b)
+
+    def f():
+        u, v = at.detach().requires_grad_(True), bt.detach().requires_grad_(True)
+        tfn(u, v, **kw).sum().backward()
+        return u.grad, v.grad
+
+    return f, (lambda g: np.concatenate([g[0].numpy().ravel(), g[1].numpy().ravel()]))
 
 
 def task(request):
     p = request["params"]
-    m = p["m"]
-    x = np.ascontiguousarray(np.load(request["inputs"]["path"]), dtype=DTYPES[request["dtype"]])
     op, mode = request["op"], request["mode"]
+    dtype = DTYPES[request["dtype"]]
+
+    def load(name):
+        return np.ascontiguousarray(np.load(request["inputs"][name]), dtype=dtype)
+
+    if op in ("sig_kernel", "sig_gram"):
+        return kernel_task(request, load)
+    m = p["m"]
+    x = load("path")
     if op == "logsig":
         pysiglib.prepare_log_sig(p["d"], m, method=2, device="cpu")  # setup, not timed
     if mode == "forward":

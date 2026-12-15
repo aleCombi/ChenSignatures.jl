@@ -16,19 +16,21 @@ RESULTS = Path(__file__).resolve().parents[2] / "results"
 def _summary(results: Path) -> str:
     rows = [json.loads(line) for line in results.read_text().splitlines()]
     libraries = list(dict.fromkeys(r["library"] for r in rows))
-    lines = ["case".ljust(60) + "".join(lib[:22].rjust(24) for lib in libraries)]
+    width = max(len(c) for c in (r["case"] for r in rows)) + 2
+    lines = ["case".ljust(width) + "".join(lib[:22].rjust(24) for lib in libraries)]
     for case in dict.fromkeys(r["case"] for r in rows):
         cells = {r["library"]: r for r in rows if r["case"] == case}
-        out = case[:60].ljust(60)
+        out = case.ljust(width)
         for lib in libraries:
             r = cells.get(lib, {})
-            mark = {"ok": "", "unvalidated": " ?", "mismatch": " MISMATCH"}.get(r.get("status"))
+            mark = {"ok": "", "unvalidated": " ?", "mismatch": " MISMATCH", "disputed": " DISPUTED"}.get(r.get("status"))
             if "min_ms" in r and mark is not None:
                 out += f"{r['min_ms']:.3f} ms{mark}".rjust(24)
             else:
                 out += r.get("status", "-").rjust(24)
         lines.append(out)
-    lines.append("\nmin over repeats; ? = no reference to check against")
+    lines.append("\nmin over repeats; ? = nothing to check against; "
+                 "DISPUTED = no two libraries agree")
     return "\n".join(lines)
 
 

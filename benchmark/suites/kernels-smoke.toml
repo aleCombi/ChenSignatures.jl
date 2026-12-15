@@ -1,0 +1,34 @@
+# Small kernel cases, to check the kernel adapters end to end.
+
+[sig_kernel.base]
+N = 50
+M = 40
+d = 3
+batch = 8
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient"]
+dtypes = ["Float64", "Float32"]
+
+[[sig_kernel.case]]
+static_kernel = "rbf"
+sigma = 0.5
+
+[sig_gram.base]
+N = 50
+d = 3
+B1 = 8
+B2 = 6
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient"]
+dtypes = ["Float64", "Float32"]
+
+[sig_gram.sweep]
+dyadic_order = [0, 1]
+
+[[sig_gram.case]]
+static_kernel = "rbf"
+sigma = 0.5

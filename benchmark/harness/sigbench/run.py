@@ -55,6 +55,41 @@ def relative_error(y: np.ndarray, ref: np.ndarray) -> float:
     return float(np.max(np.abs(y - ref))) / scale
 
 
+def consensus(rows: list[dict], tolerance: float) -> None:
+    """Validate outputs against each other, for operations with no reference.
+
+    An output agreeing with at least one other library's is ``ok``. One that
+    agrees with none, while some other libraries agree among themselves, is a
+    ``mismatch``. When no two outputs agree it is ``disputed``: a disagreement
+    no one can settle. A lone output stays ``unvalidated``.
+    """
+    done = [r for r in rows if r["status"] == "unvalidated"]
+    outputs = {r["library"]: np.load(r["output"]) for r in done}
+    agree = {lib: [] for lib in outputs}
+    errors = {lib: {} for lib in outputs}
+    for a in outputs:
+        for b in outputs:
+            if a < b:
+                scale = max(float(np.max(np.abs(outputs[a]))), float(np.max(np.abs(outputs[b])))) or 1.0
+                err = float(np.max(np.abs(outputs[a] - outputs[b]))) / scale
+                errors[a][b] = errors[b][a] = err
+                if err <= tolerance:
+                    agree[a].append(b)
+                    agree[b].append(a)
+    any_pair = any(agree.values())
+    for r in done:
+        lib = r["library"]
+        r["errors_vs"] = errors[lib]
+        if len(outputs) < 2:
+            continue
+        if agree[lib]:
+            r["status"], r["agrees_with"] = "ok", agree[lib]
+            r["rel_error"] = min(errors[lib][o] for o in agree[lib])
+        else:
+            r["status"] = "mismatch" if any_pair else "disputed"
+            r["rel_error"] = min(errors[lib].values())
+
+
 def _order(libraries: list[str], case: Case) -> list[str]:
     ref = OPERATIONS[case.op].reference
     return sorted(libraries, key=lambda lib: lib != ref)
@@ -113,6 +148,9 @@ class Runner:
         row.update(first_ms=reply["first_ms"], min_ms=min(times),
                    median_ms=statistics.median(times), repeats=len(times))
         y = np.load(output)
+        if case.mode == "gradient":
+            y = y.reshape(-1)  # gradients are compared flattened (ops.py)
+            np.save(output, y)
         shape = expected_shape(case.op, case.mode, case.params)
         if y.shape != shape:
             return {**row, "status": "mismatch", "error": f"shape {y.shape}, expected {shape}"}
@@ -151,7 +189,9 @@ class Runner:
                 rows, ref_output = [], None
                 ref = OPERATIONS[case.op].reference
                 for library in _order(list(self.commands), case):
-                    if library == ref and case.dtype == "Float64":
+                    if ref == "consensus":
+                        row = self.run_case(case, library, inputs, None)
+                    elif library == ref and case.dtype == "Float64":
                         row = self.run_case(case, library, inputs, None)
                         if row["status"] == "unvalidated":
                             ref_output = np.load(row["output"])
@@ -163,6 +203,10 @@ class Runner:
                     rows.append(row)
                     shown = f"{row['min_ms']:.3f} ms" if "min_ms" in row else ""
                     self.log(f"    {library:<20} {row['status']:<12} {shown}")
+                if ref == "consensus":
+                    consensus(rows, TOLERANCE[(case.dtype, case.mode)])
+                    for row in rows:
+                        self.log(f"    {row['library']:<20} -> {row['status']}")
                 for row in rows:
                     f.write(json.dumps(row) + "\n")
                 f.flush()

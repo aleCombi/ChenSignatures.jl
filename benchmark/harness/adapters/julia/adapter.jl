@@ -13,7 +13,7 @@ using ChenSignatures, JSON, NPZ, Zygote
 const SUPPORTS = Dict(
     op => Dict("modes" => ["forward", "gradient"], "dtypes" => ["Float64", "Float32"],
                "devices" => ["cpu"])
-    for op in ("sig", "logsig"))
+    for op in ("sig", "logsig", "sig_kernel", "sig_gram"))
 
 reply(x) = (println(stdout, JSON.json(x)); flush(stdout))
 
@@ -21,12 +21,38 @@ reply(x) = (println(stdout, JSON.json(x)); flush(stdout))
 to_julia(x) = permutedims(x, (2, 3, 1))
 from_julia_path(g) = permutedims(g, (3, 1, 2))   # (N, d, batch) -> (batch, N, d)
 
+# A gradient in numpy's C order, flattened, from a Julia (N, d, batch) array.
+cflat(g) = vec(permutedims(g, (2, 1, 3)))
+
+static_kernel(p) = p["static_kernel"] == "rbf" ? RBFKernel(p["sigma"]) :
+                   p["static_kernel"] == "linear" ? LinearKernel() :
+                   error("unknown static kernel $(p["static_kernel"])")
+
+function kernel_task(req, T)
+    p, op, mode = req["params"], req["op"], req["mode"]
+    load(name) = T.(to_julia(npzread(req["inputs"][name])))
+    kw = (dyadic_order = p["dyadic_order"], static_kernel = static_kernel(p))
+    if op == "sig_kernel"
+        # One pair at a time: the API computes a single kernel.
+        x, y = load("x"), load("y")
+        pairs(a, b) = [sig_kernel(a[:, :, i], b[:, :, i]; kw...) for i in axes(a, 3)]
+        mode == "forward" && return (() -> pairs(x, y)), identity
+        f = () -> Zygote.gradient((a, b) -> sum(pairs(a, b)), x, y)
+    else
+        X, Y = load("X"), load("Y")
+        mode == "forward" && return (() -> sig_gram(X, Y; kw...)), identity
+        f = () -> Zygote.gradient((a, b) -> sum(sig_gram(a, b; kw...)), X, Y)
+    end
+    return f, g -> vcat(cflat(g[1]), cflat(g[2]))
+end
+
 function task(req)
     p = req["params"]
-    m = p["m"]
     T = req["dtype"] == "Float32" ? Float32 : Float64
-    P = T.(to_julia(npzread(req["inputs"]["path"])))
     op, mode = req["op"], req["mode"]
+    op in ("sig_kernel", "sig_gram") && return kernel_task(req, T)
+    m = p["m"]
+    P = T.(to_julia(npzread(req["inputs"]["path"])))
     if op == "sig"
         f = mode == "forward" ? (() -> sig(P, m)) :
             (() -> Zygote.gradient(x -> sum(sig(x, m)), P)[1])
