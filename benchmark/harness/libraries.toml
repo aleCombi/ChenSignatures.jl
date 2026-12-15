@@ -7,3 +7,7 @@ command = ["julia", "--project=adapters/julia", "--threads={threads}", "adapters
 [iisignature]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/iisignature",
            "python", "adapters/python/iisignature/adapter.py"]
+
+[pySigLib]
+command = ["uv", "run", "--quiet", "--project", "adapters/python/pysiglib",
+           "python", "adapters/python/pysiglib/adapter.py"]

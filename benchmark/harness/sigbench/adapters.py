@@ -26,8 +26,8 @@ class Adapter:
     def __init__(self, library: str, command: list[str], threads: int, startup_timeout: float):
         self.library = library
         self._command = [part.replace("{threads}", str(threads)) for part in command]
-        env = {**os.environ, "OMP_NUM_THREADS": str(threads), "MKL_NUM_THREADS": str(threads),
-               "OPENBLAS_NUM_THREADS": str(threads)}
+        env = {**os.environ, "SIGBENCH_THREADS": str(threads), "OMP_NUM_THREADS": str(threads),
+               "MKL_NUM_THREADS": str(threads), "OPENBLAS_NUM_THREADS": str(threads)}
         self._proc = subprocess.Popen(
             self._command, cwd=HARNESS, env=env, text=True, bufsize=1,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
