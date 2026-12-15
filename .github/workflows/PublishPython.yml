@@ -15,7 +15,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref }}
       
@@ -23,7 +23,7 @@ jobs:
         id: version
         run: echo "version=${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}" | sed 's/=v/=/' >> $GITHUB_OUTPUT
       
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
       
@@ -54,7 +54,7 @@ jobs:
           '
       
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       
