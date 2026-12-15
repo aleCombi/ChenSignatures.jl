@@ -1,0 +1,67 @@
+"""Command line: ``sigbench run SUITE`` and ``sigbench cases SUITE``."""
+
+import argparse
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+
+from . import cases as cases_mod
+from .adapters import registry
+from .run import Runner
+
+RESULTS = Path(__file__).resolve().parents[2] / "results"
+
+
+def _summary(results: Path) -> str:
+    rows = [json.loads(line) for line in results.read_text().splitlines()]
+    libraries = list(dict.fromkeys(r["library"] for r in rows))
+    lines = ["case".ljust(60) + "".join(lib[:22].rjust(24) for lib in libraries)]
+    for case in dict.fromkeys(r["case"] for r in rows):
+        cells = {r["library"]: r for r in rows if r["case"] == case}
+        out = case[:60].ljust(60)
+        for lib in libraries:
+            r = cells.get(lib, {})
+            mark = {"ok": "", "unvalidated": " ?", "mismatch": " MISMATCH"}.get(r.get("status"))
+            if "min_ms" in r and mark is not None:
+                out += f"{r['min_ms']:.3f} ms{mark}".rjust(24)
+            else:
+                out += r.get("status", "-").rjust(24)
+        lines.append(out)
+    lines.append("\nmin over repeats; ? = no reference to check against")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="sigbench")
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("cases", help="list the cases a suite expands to")
+    c.add_argument("suite")
+    r = sub.add_parser("run", help="run a suite")
+    r.add_argument("suite")
+    r.add_argument("--libraries", default=",".join(registry()),
+                   help="comma-separated, from libraries.toml (default: all)")
+    r.add_argument("--threads", type=int, default=1)
+    r.add_argument("--warmup", type=int, default=3)
+    r.add_argument("--repeats", type=int, default=10)
+    r.add_argument("--timeout", type=float, default=600, help="seconds per case and library")
+    r.add_argument("--out", help="results folder (default: benchmark/results/<timestamp>)")
+    args = parser.parse_args(argv)
+
+    cases = cases_mod.load(args.suite)
+    if args.command == "cases":
+        for case in cases:
+            print(case.id, f"({case.label})" if case.label else "")
+        print(f"{len(cases)} cases")
+        return
+    out = Path(args.out) if args.out else RESULTS / datetime.now().strftime("%Y%m%d-%H%M%S")
+    runner = Runner([lib.strip() for lib in args.libraries.split(",")], out.resolve(),
+                    args.threads, args.warmup, args.repeats, args.timeout)
+    results = runner.run(cases)
+    print()
+    print(_summary(results))
+    print(f"\nresults: {os.path.relpath(results)}")
+
+
+if __name__ == "__main__":
+    main()

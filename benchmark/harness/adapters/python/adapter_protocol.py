@@ -1,0 +1,53 @@
+"""The adapter side of the protocol, shared by every Python adapter.
+
+An adapter calls ``serve(library, version, supports, task)``. ``task(request)``
+does the setup for one case (outside the timed region) and returns ``(f, out)``:
+``f()`` is the timed call, and ``out(result)`` turns its result into the
+output array, (batch, L) for a forward pass or (batch, N, d) for a gradient.
+The protocol itself is described in adapters/julia/adapter.jl.
+"""
+
+import json
+import sys
+import time
+import traceback
+
+import numpy as np
+
+
+def _reply(message: dict) -> None:
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def _run(request: dict, task) -> dict:
+    f, out = task(request)
+    t0 = time.perf_counter()
+    y = f()
+    first = (time.perf_counter() - t0) * 1e3
+    for _ in range(request["warmup"]):
+        f()
+    times = []
+    for _ in range(request["repeats"]):
+        t0 = time.perf_counter()
+        f()
+        times.append((time.perf_counter() - t0) * 1e3)
+    np.save(request["output"], np.asarray(out(y), dtype=np.float64))
+    return {"status": "ok", "first_ms": first, "times_ms": times}
+
+
+def serve(library: str, version: str, supports: dict, task, threads: int | None = None) -> None:
+    _reply({"hello": {"library": library, "version": version, "threads": threads,
+                      "supports": supports}})
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        request = json.loads(line)
+        if request.get("quit"):
+            break
+        try:
+            result = _run(request, task)
+        except Exception as e:  # reported to the orchestrator, which records it
+            result = {"status": "error",
+                      "error": f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}"}
+        _reply(result)

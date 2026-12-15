@@ -1,0 +1,13 @@
+[deps]
+ChenSignatures = "4efb4129-5e83-47d2-926d-947c0e6cb76d"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+NPZ = "15e1cf62-19b3-5cfa-8e77-841668bca605"
+Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
+
+[sources]
+ChenSignatures = {path = "../../../.."}
+
+[compat]
+JSON = "1"
+NPZ = "0.4"
+Zygote = "0.7"

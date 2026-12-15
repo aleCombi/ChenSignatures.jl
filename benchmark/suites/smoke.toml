@@ -1,0 +1,19 @@
+# A few small cases, to check the harness end to end in a minute or two.
+
+[sig.base]
+N = 200
+d = 3
+m = 4
+batch = 16
+modes = ["forward", "gradient"]
+dtypes = ["Float64", "Float32"]
+
+[sig.sweep]
+m = [2, 6]
+
+[logsig.base]
+N = 200
+d = 3
+m = 4
+batch = 16
+modes = ["forward", "gradient"]

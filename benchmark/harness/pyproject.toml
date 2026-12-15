@@ -1,0 +1,19 @@
+[project]
+name = "sigbench"
+version = "0.1.0"
+description = "Benchmark harness for ChenSignatures.jl and other signature libraries"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.24"]
+
+[project.scripts]
+sigbench = "sigbench.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["sigbench"]
+
+[dependency-groups]
+dev = ["pytest>=8"]

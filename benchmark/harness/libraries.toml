@@ -1,0 +1,9 @@
+# How to start each library's adapter. Paths are relative to this file's folder.
+# {threads} is replaced by the run's thread count.
+
+["ChenSignatures.jl"]
+command = ["julia", "--project=adapters/julia", "--threads={threads}", "adapters/julia/adapter.jl"]
+
+[iisignature]
+command = ["uv", "run", "--quiet", "--project", "adapters/python/iisignature",
+           "python", "adapters/python/iisignature/adapter.py"]

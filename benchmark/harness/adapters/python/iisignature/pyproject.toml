@@ -1,0 +1,13 @@
+[project]
+name = "sigbench-adapter-iisignature"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.24", "iisignature"]
+
+[tool.uv]
+package = false
+
+# iisignature ships no Linux wheels and imports numpy in its setup.py
+# without declaring it; building it also needs a C++ compiler.
+[tool.uv.extra-build-dependencies]
+iisignature = ["numpy"]
