@@ -7,7 +7,7 @@ on:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC; off the hour, which is busiest
   push:
     tags: ["v*"]           # each release, from TagBot
-    branches: [benchmarks] # TEMPORARY: test the workflow before merging; smoke suite
+    branches: [benchmarks] # TEMPORARY: test the workflow and publishing before merging
   workflow_dispatch:
     inputs:
       suite:
@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      SUITE: ${{ github.event.inputs.suite || (github.ref_name == 'benchmarks' && 'smoke') || 'comparison' }}
+      SUITE: ${{ github.event.inputs.suite || 'comparison' }}
     steps:
       - uses: actions/checkout@v7
 
