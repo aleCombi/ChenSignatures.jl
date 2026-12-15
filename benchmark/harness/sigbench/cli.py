@@ -45,7 +45,8 @@ def main(argv=None):
                    help="comma-separated, from libraries.toml (default: all)")
     r.add_argument("--threads", type=int, default=1)
     r.add_argument("--warmup", type=int, default=3)
-    r.add_argument("--repeats", type=int, default=10)
+    r.add_argument("--repeats", type=int, default=1000,
+                   help="most timed calls per case; the time budget usually stops first")
     r.add_argument("--budget", type=float, default=2.0,
                    help="seconds of timed calls per case and library; slow calls get fewer repeats")
     r.add_argument("--timeout", type=float, default=600,
