@@ -1,0 +1,9 @@
+[project]
+name = "sigbench-adapter-chen"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+# The released wrapper from PyPI, as Python users install it.
+dependencies = ["numpy>=1.24", "torch", "chen-signatures"]
+
+[tool.uv]
+package = false

@@ -15,6 +15,13 @@ for its entry may have a plan in docs/plans/<item>.md. -->
   script. Then archive `sig-benchmarks`. Plan:
   [plans/benchmarks.md](plans/benchmarks.md).
 
+- **chen-signatures leaves stdin non-blocking.** Starting Julia in the
+  process sets O_NONBLOCK on stdin, so a later `input()` or
+  `sys.stdin.readline()` on an empty pipe returns as if input had ended
+  (found 2026-12-15 by the benchmark adapter, which works around it).
+  Restore the blocking flags of the standard streams after `jl_init`,
+  where chen already restores Python's SIGINT handler, and test it.
+
 ## Open questions
 
 <!-- Each: the question, and what it blocks. When it is answered, the

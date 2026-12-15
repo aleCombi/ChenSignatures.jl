@@ -8,6 +8,7 @@ The protocol itself is described in adapters/julia/adapter.jl.
 """
 
 import json
+import os
 import sys
 import time
 import traceback
@@ -35,7 +36,12 @@ def _run(request: dict, task) -> dict:
     t0 = time.perf_counter()
     y = f()
     first = (time.perf_counter() - t0) * 1e3
-    warmup, repeats = fit(first, request["warmup"], request["repeats"], request["budget_s"] * 1e3)
+    # The first call can include one-off costs (chen-signatures starts Julia on
+    # it); a second call estimates the cost, as in the Julia adapter.
+    t0 = time.perf_counter()
+    f()
+    estimate = (time.perf_counter() - t0) * 1e3
+    warmup, repeats = fit(estimate, request["warmup"], request["repeats"], request["budget_s"] * 1e3)
     for _ in range(warmup):
         f()
     times = []
@@ -50,7 +56,14 @@ def _run(request: dict, task) -> dict:
 def serve(library: str, version: str, supports: dict, task, threads: int | None = None) -> None:
     _reply({"hello": {"library": library, "version": version, "threads": threads,
                       "supports": supports}})
-    for line in sys.stdin:
+    while True:
+        # Starting Julia inside the process (chen-signatures does) switches
+        # stdin to non-blocking, and a non-blocking read of an empty pipe
+        # looks like end of input; restore blocking before every read.
+        os.set_blocking(sys.stdin.fileno(), True)
+        line = sys.stdin.readline()
+        if not line:
+            break
         if not line.strip():
             continue
         request = json.loads(line)

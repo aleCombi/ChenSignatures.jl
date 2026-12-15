@@ -71,8 +71,13 @@ class Adapter:
             and case.device in s["devices"]
 
     def run(self, request: dict, timeout: float) -> dict:
-        self._proc.stdin.write(json.dumps(request) + "\n")
-        self._proc.stdin.flush()
+        try:
+            self._proc.stdin.write(json.dumps(request) + "\n")
+            self._proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            self._proc.wait(timeout=10)
+            raise AdapterError(f"{self.library} exited (code {self._proc.returncode}):\n"
+                               + "".join(self._stderr))
         return self._read(timeout)
 
     def close(self):
