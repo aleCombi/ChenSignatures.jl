@@ -7,6 +7,7 @@ on:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC; off the hour, which is busiest
   push:
     tags: ["v*"]           # each release, from TagBot
+    branches: [benchmarks] # TEMPORARY: test the workflow before merging; smoke suite
   workflow_dispatch:
     inputs:
       suite:
@@ -26,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      SUITE: ${{ github.event.inputs.suite || 'comparison' }}
+      SUITE: ${{ github.event.inputs.suite || (github.ref_name == 'benchmarks' && 'smoke') || 'comparison' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,11 +51,21 @@ jobs:
             uv sync --quiet --upgrade --project "$a"
           done
 
+      # Each adapter runs in a `systemd-run --user` scope with a memory cap,
+      # which needs the runner user's own systemd manager: lingering starts it.
+      - name: User systemd
+        run: |
+          sudo loginctl enable-linger "$USER"
+          uid="$(id -u)"
+          for _ in $(seq 30); do [ -S /run/user/$uid/bus ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
+
       - name: Run
         working-directory: benchmark/harness
         run: |
           uv run sigbench run ../suites/$SUITE.toml --threads 1 \
-            --out ../results/run
+            --memory-limit 6G --out ../results/run
           # Inputs and outputs are large and reproducible: keep the results only.
           rm -rf ../results/run/inputs ../results/run/outputs
 
