@@ -53,3 +53,13 @@ def test_inputs_shared_across_dtypes_and_reproducible(tmp_path):
     assert a.shape == (2, 100, 3) and np.array_equal(a, b)
     assert c.dtype == np.float32 and np.allclose(a, c, atol=1e-6)
     assert np.all(a[:, 0, :] == 0)
+
+
+def test_budget_fit():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters" / "python"))
+    from adapter_protocol import fit
+    assert fit(0.1, 3, 10, 2000) == (3, 10)     # fast: everything fits
+    assert fit(500, 3, 10, 2000) == (1, 3)      # slow: fewer of each
+    assert fit(5000, 3, 10, 2000) == (0, 1)     # slower than the budget: one timed call

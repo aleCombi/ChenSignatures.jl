@@ -218,13 +218,26 @@ concurrency group so they never push to `gh-pages` at once.
 9. Module doc, `design.md` boundary, archive `sig-benchmarks`, delete
    this plan.
 
+## Settled while building
+
+- **Reference:** iisignature for `sig` and `logsig`, as an independent
+  check. It only runs in Float64; Float32 results are checked against its
+  Float64 output.
+- **Tolerances**, by dtype and mode, catch wrong results rather than rank
+  precision (the error is recorded either way): Float64 forward 1e-9,
+  Float64 gradient 1e-6, Float32 1e-4. Gradients are looser because
+  iisignature's `sig` gradient is accurate to about 3e-8 against
+  ForwardDiff, where ours is about 1e-14 (N=200, d=3, m=4; 2026-12-15).
+- **Slow libraries:** each case has a time budget (2 s by default). A
+  slow call gets fewer warm-ups and repeats, down to one timed call, so
+  a slow library such as iisignature costs about two calls per case.
+  The per-case timeout (600 s) stays as the hard stop.
+- **iisignature has no Linux wheels;** building it needs numpy at build
+  time (declared in its adapter), a C++ compiler, and a Python with
+  headers, so the Python adapters use uv's Python 3.12.
+
 ## Open questions
 
-- **The reference for validation.** Our own CPU Float64 result is the
-  simplest. iisignature for `sig` and `logsig` is independent, which
-  matters if ours is the wrong one. Blocks step 3.
 - **One source of cases for both suites.** Should `benchmarks.jl` build
   its `SUITE` from `regression.toml`, so a case means the same thing in
   both? One source of truth, at the cost of coupling. Blocks step 6.
-- **Tolerances.** What counts as a match in Float32 against a Float64
-  reference, per operation. Blocks step 3.

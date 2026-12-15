@@ -20,8 +20,13 @@ from .adapters import Adapter, AdapterError, registry
 from .cases import Case
 from .ops import OPERATIONS, expected_shape
 
-# Largest |output - reference| / max|reference| accepted, by the case's dtype.
-TOLERANCE = {"Float64": 1e-9, "Float32": 1e-4}
+# Largest |output - reference| / max|reference| accepted, by dtype and mode.
+# A tolerance catches wrong results; it does not rank precision (the error is
+# recorded either way). Gradients are looser because references differ there:
+# iisignature's sig gradient is accurate to about 3e-8 against ForwardDiff,
+# ChenSignatures' to about 1e-14 (N=200, d=3, m=4; 2026-12-15).
+TOLERANCE = {("Float64", "forward"): 1e-9, ("Float64", "gradient"): 1e-6,
+             ("Float32", "forward"): 1e-4, ("Float32", "gradient"): 1e-4}
 
 
 def machine() -> dict:
@@ -56,14 +61,14 @@ def _order(libraries: list[str], case: Case) -> list[str]:
 
 class Runner:
     def __init__(self, libraries: list[str], out: Path, threads: int, warmup: int,
-                 repeats: int, timeout: float, log=print):
+                 repeats: int, budget: float, timeout: float, log=print):
         known = registry()
         unknown = [lib for lib in libraries if lib not in known]
         if unknown:
             raise ValueError(f"unknown libraries {unknown}; known: {sorted(known)}")
         self.commands = {lib: known[lib] for lib in libraries}
         self.out, self.threads, self.warmup, self.repeats = out, threads, warmup, repeats
-        self.timeout, self.log = timeout, log
+        self.budget, self.timeout, self.log = budget, timeout, log
         self.adapters: dict[str, Adapter | Exception] = {}
 
     def adapter(self, library: str) -> Adapter | Exception:
@@ -93,7 +98,8 @@ class Runner:
         output.parent.mkdir(parents=True, exist_ok=True)
         request = {"op": case.op, "mode": case.mode, "dtype": case.dtype, "device": case.device,
                    "params": case.params, "inputs": {k: str(v) for k, v in inputs.items()},
-                   "output": str(output), "warmup": self.warmup, "repeats": self.repeats}
+                   "output": str(output), "warmup": self.warmup, "repeats": self.repeats,
+                   "budget_s": self.budget}
         try:
             reply = a.run(request, self.timeout)
         except (TimeoutError, AdapterError) as e:
@@ -112,7 +118,7 @@ class Runner:
         if ref_output is None:
             return {**row, "status": "unvalidated", "output": str(output)}
         err = relative_error(y, ref_output)
-        status = "ok" if err <= TOLERANCE[case.dtype] else "mismatch"
+        status = "ok" if err <= TOLERANCE[(case.dtype, case.mode)] else "mismatch"
         return {**row, "status": status, "rel_error": err, "output": str(output)}
 
     def reference_output(self, case: Case, inputs: dict, results: list[dict]):
@@ -134,7 +140,8 @@ class Runner:
         self.out.mkdir(parents=True, exist_ok=True)
         results_path = self.out / "results.jsonl"
         meta = {"started": datetime.now(timezone.utc).isoformat(), "machine": machine(),
-                "threads": self.threads, "warmup": self.warmup, "repeats": self.repeats}
+                "threads": self.threads, "warmup": self.warmup, "repeats": self.repeats,
+                "budget_s": self.budget, "timeout_s": self.timeout}
         (self.out / "run.json").write_text(json.dumps(meta, indent=2))
         with open(results_path, "w") as f:
             for i, case in enumerate(cases, 1):

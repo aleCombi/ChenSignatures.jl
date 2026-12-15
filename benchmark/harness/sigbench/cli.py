@@ -44,7 +44,10 @@ def main(argv=None):
     r.add_argument("--threads", type=int, default=1)
     r.add_argument("--warmup", type=int, default=3)
     r.add_argument("--repeats", type=int, default=10)
-    r.add_argument("--timeout", type=float, default=600, help="seconds per case and library")
+    r.add_argument("--budget", type=float, default=2.0,
+                   help="seconds of timed calls per case and library; slow calls get fewer repeats")
+    r.add_argument("--timeout", type=float, default=600,
+                   help="seconds before a case is abandoned and its adapter restarted")
     r.add_argument("--out", help="results folder (default: benchmark/results/<timestamp>)")
     args = parser.parse_args(argv)
 
@@ -56,7 +59,7 @@ def main(argv=None):
         return
     out = Path(args.out) if args.out else RESULTS / datetime.now().strftime("%Y%m%d-%H%M%S")
     runner = Runner([lib.strip() for lib in args.libraries.split(",")], out.resolve(),
-                    args.threads, args.warmup, args.repeats, args.timeout)
+                    args.threads, args.warmup, args.repeats, args.budget, args.timeout)
     results = runner.run(cases)
     print()
     print(_summary(results))

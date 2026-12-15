@@ -20,15 +20,26 @@ def _reply(message: dict) -> None:
     sys.stdout.flush()
 
 
+def fit(first_ms: float, warmup: int, repeats: int, budget_ms: float) -> tuple[int, int]:
+    """Warm-up and repeat counts that fit the case's time budget.
+
+    A slow call gets fewer of each, down to no warm-up and one timed call, so
+    a slow library costs at most about two calls per case.
+    """
+    fits = int(budget_ms // max(first_ms, 1e-6))
+    return min(warmup, fits // 4), max(1, min(repeats, fits - min(warmup, fits // 4)))
+
+
 def _run(request: dict, task) -> dict:
     f, out = task(request)
     t0 = time.perf_counter()
     y = f()
     first = (time.perf_counter() - t0) * 1e3
-    for _ in range(request["warmup"]):
+    warmup, repeats = fit(first, request["warmup"], request["repeats"], request["budget_s"] * 1e3)
+    for _ in range(warmup):
         f()
     times = []
-    for _ in range(request["repeats"]):
+    for _ in range(repeats):
         t0 = time.perf_counter()
         f()
         times.append((time.perf_counter() - t0) * 1e3)
