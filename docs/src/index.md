@@ -1,14 +1,17 @@
 # ChenSignatures.jl
 
-**ChenSignatures.jl** is a high-performance Julia library for computing **path signatures** and **log-signatures**—core tools in Rough Path Theory, stochastic analysis, and modern machine learning.
+**ChenSignatures.jl** is a high-performance Julia library for computing **path signatures**, **log-signatures** and **signature kernels**—core tools in Rough Path Theory, stochastic analysis, and modern machine learning.
 
 ## Overview
 
 This package efficiently computes:
 - **Signatures**: Truncated iterated integrals up to any level
 - **Log-signatures**: Compact representations using Lyndon bases
+- **Signature kernels**: The untruncated (PDE) kernel and truncated kernels, with Gram matrices and linear or RBF static kernels
 - **Batch processing**: Multi-threaded computation of multiple paths
 - **Automatic differentiation**: Zygote, Enzyme and Mooncake, through handwritten adjoints
+- **GPU**: Signature-kernel Gram matrices on GPU arrays, with gradients
+- **Python**: The same library from NumPy and PyTorch
 
 Path signatures are widely used in financial time series, Neural CDEs, stochastic analysis, and machine learning feature engineering.
 
@@ -104,6 +107,31 @@ sig_time(path, 4)      # = sig(time_augment(path), 4)
 sig_leadlag(path, 4)   # = sig(lead_lag(path), 4)
 ```
 
+### Signature Kernels
+
+The signature kernel ``k(x, y) = \langle S(x), S(y) \rangle`` compares two paths
+without truncating their signatures; it is computed by solving a PDE on the grid of
+their increments.
+
+```julia
+x = randn(60, 3) ./ 10
+y = randn(80, 3) ./ 10
+sig_kernel(x, y)                        # one pair
+
+X = randn(40, 3, 8) ./ 10               # N × d × batch
+Y = randn(30, 3, 5) ./ 10
+sig_gram(X, Y)                          # 8 × 5 Gram matrix, threaded
+sig_gram(X; dyadic_order = 1)           # 8 × 8, finer PDE grid
+sig_gram(X; static_kernel = RBFKernel(0.5))
+sig_gram(X, Y, 4)                       # kernel of signatures truncated at level 4
+```
+
+### Rolling Windows and Word Labels
+
+`rolling_sig(path, m, window)` computes signatures over sliding windows. `sig_words`,
+`sig_index` and `logsig_words` label the coordinates of `sig` and `logsig` with their
+words.
+
 ---
 
 ## Python Wrapper
@@ -127,17 +155,6 @@ signature = chen.sig(path, m=5)
 - Python Documentation: [python/README.md](https://github.com/aleCombi/ChenSignatures.jl/blob/master/python/README.md)
 
 It takes NumPy arrays, and PyTorch tensors with autograd, on CPU, and on CUDA for `sig_kernel` and `sig_gram`.
-
----
-
-## Performance
-
-ChenSignatures.jl is highly performant with optimizations for long paths, high dimensions, and deep truncation levels.
-
-**Benchmarks**: Comprehensive comparisons against **iisignature** and **pysiglib** are available at:
-- [aleCombi/sig-benchmarks](https://github.com/aleCombi/sig-benchmarks)
-
-Reproducible benchmark results and detailed performance analysis will be published in the future.
 
 ---
 
@@ -172,8 +189,8 @@ ForwardDiff works through the generic code (no rules needed).
 
 ## GPU
 
-Loading a GPU package (CUDA.jl, AMDGPU.jl, ...) activates a KernelAbstractions
-extension: `sig_gram` on GPU arrays runs the PDE signature kernel on the device, one
+Loading a GPU package such as CUDA.jl (the one it is tested on) activates a
+KernelAbstractions extension: `sig_gram` on GPU arrays runs the PDE signature kernel on the device, one
 workgroup per pair of paths, and its gradient runs a handwritten adjoint kernel.
 
 ```julia
@@ -195,15 +212,10 @@ surrounding loss, not for the kernel.)
 Static kernels: `LinearKernel()` and `RBFKernel(σ)`, e.g.
 `sig_gram(X, Y; static_kernel = RBFKernel(0.5))`; others raise an error. The RBF
 kernel costs 1.1–1.35× the linear one in Float32 and 2–3× in Float64 (an RTX 2060
-runs Float64 `exp` at 1/32 of the Float32 rate). Against pySigLib's GPU RBF Gram
-(their σ is our 2σ²) it is 28–49× faster in Float32 and 5–10× in Float64.
+runs Float64 `exp` at 1/32 of the Float32 rate).
 
 Limits: the shorter path may have at most 1023 increments after dyadic refinement;
 the gradient stores the PDE grid, `(n+1)(m+1)` values per pair.
-
-On an RTX 2060 (Float32, d = 3), the gradient of `sum(W .* sig_gram(X, Y))` takes
-6 ms for 4096 pairs of length 64 and 21 ms for 1024 pairs of length 256: 6–14× faster
-than pySigLib's CUDA backend. See `benchmark/gpu`.
 
 ---
 
@@ -213,7 +225,6 @@ than pySigLib's CUDA backend. See `benchmark/gpu`.
 - **Julia README**: [README.md](https://github.com/aleCombi/ChenSignatures.jl/blob/master/README.md)
 - **Python Package**: [PyPI](https://pypi.org/project/chen-signatures/)
 - **Python README**: [python/README.md](https://github.com/aleCombi/ChenSignatures.jl/blob/master/python/README.md)
-- **Benchmarks**: [sig-benchmarks](https://github.com/aleCombi/sig-benchmarks)
 
 ---
 
