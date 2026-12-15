@@ -158,6 +158,5 @@ finishes before the `KeyboardInterrupt` is raised.
 
 ## Contributing
 
-Issues and feedback are welcome at https://github.com/aleCombi/ChenSignatures.jl/issues
-
-However, pull requests are not being accepted at this time.
+Issues and pull requests are welcome at https://github.com/aleCombi/ChenSignatures.jl.
+For anything beyond a small fix, open an issue first.

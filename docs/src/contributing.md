@@ -23,9 +23,12 @@ If you have ideas for new features or improvements, please open an issue describ
 
 ## Pull Requests
 
-**Pull requests are not currently being accepted.**
+Pull requests are welcome. For anything beyond a small fix, open an issue first so we
+can agree on the approach before you spend time on it.
 
-The project is in active development, and the maintainer is focusing on core features and stability. However, your feedback and suggestions via issues are highly valued and will inform future development.
+A pull request should pass the tests (`julia --project -e 'using Pkg; Pkg.test()'`)
+and, if it changes the public API, update the documentation in `docs/src/` in the
+same pull request.
 
 ## Questions and Discussion
 
