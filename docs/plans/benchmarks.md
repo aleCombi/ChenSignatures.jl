@@ -234,6 +234,16 @@ concurrency group so they never push to `gh-pages` at once.
   slow call gets fewer warm-ups and repeats, down to one timed call, so
   a slow library such as iisignature costs about two calls per case.
   The per-case timeout (600 s) stays as the hard stop.
+- **Kernels are validated by consensus,** as no library is a trustworthy
+  reference there: an output agreeing with another library's is ok, one
+  disagreeing with libraries that agree among themselves is a mismatch.
+- **A third mode, `gradient_first`,** for kernels: the gradient with
+  respect to the first input only, as sigkernel's backward pass returns
+  only that. On it, sigkernel's CPU gradients disagree with ours and
+  pySigLib's by about 30%, and with finite differences of sigkernel's own
+  forward by over 100% (`compute_kernel` and `compute_Gram`, 2026-12-15),
+  so they show as mismatches. Its forward values agree, and its CPU
+  solver is Float64 only.
 - **iisignature has no Linux wheels;** building it needs numpy at build
   time (declared in its adapter), a C++ compiler, and a Python with
   headers, so the Python adapters use uv's Python 3.12.

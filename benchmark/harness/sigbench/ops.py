@@ -16,7 +16,9 @@ from typing import Callable
 
 import numpy as np
 
-MODES = ("forward", "gradient")
+# gradient_first: the gradient with respect to the first input only, the others
+# held constant (e.g. generated paths against fixed data in an MMD loss).
+MODES = ("forward", "gradient", "gradient_first")
 DTYPES = {"Float64": np.float64, "Float32": np.float32}
 DEVICES = ("cpu", "gpu")
 
@@ -123,7 +125,9 @@ OPERATIONS = {
 
 
 def expected_shape(op: str, mode: str, params: dict) -> tuple[int, ...]:
-    if mode == "gradient":
-        shapes = OPERATIONS[op].input_shapes(params)
-        return (sum(int(np.prod(s)) for s in shapes.values()),)
+    if mode in ("gradient", "gradient_first"):
+        shapes = list(OPERATIONS[op].input_shapes(params).values())
+        if mode == "gradient_first":
+            shapes = shapes[:1]
+        return (sum(int(np.prod(s)) for s in shapes),)
     return OPERATIONS[op].output_shape(params)

@@ -1,0 +1,14 @@
+[project]
+name = "sigbench-adapter-sigkernel"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+# sigkernel is not maintained on PyPI; it installs from GitHub, builds with
+# Cython, and calls np.row_stack, which NumPy 2 removed.
+dependencies = ["numpy>=1.24,<2", "torch", "numba",
+                "sigkernel @ git+https://github.com/crispitagorico/sigkernel"]
+
+[tool.uv]
+package = false
+
+[tool.uv.extra-build-dependencies]
+sigkernel = ["cython", "numpy<2"]

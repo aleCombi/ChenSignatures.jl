@@ -25,7 +25,11 @@ torch.set_num_threads(THREADS)
 DTYPES = {"Float64": np.float64, "Float32": np.float32}
 SUPPORTS = {
     op: {"modes": ["forward", "gradient"], "dtypes": ["Float64", "Float32"], "devices": ["cpu"]}
-    for op in ("sig", "logsig", "sig_kernel", "sig_gram")
+    for op in ("sig", "logsig")
+} | {
+    op: {"modes": ["forward", "gradient", "gradient_first"], "dtypes": ["Float64", "Float32"],
+         "devices": ["cpu"]}
+    for op in ("sig_kernel", "sig_gram")
 }
 
 
@@ -48,12 +52,14 @@ def kernel_task(request, load):
     tfn = pt.sig_kernel if op == "sig_kernel" else pt.sig_kernel_gram
     at, bt = torch.from_numpy(a), torch.from_numpy(b)
 
-    def f():
-        u, v = at.detach().requires_grad_(True), bt.detach().requires_grad_(True)
-        tfn(u, v, **kw).sum().backward()
-        return u.grad, v.grad
+    both = mode == "gradient"
 
-    return f, (lambda g: np.concatenate([g[0].numpy().ravel(), g[1].numpy().ravel()]))
+    def f():
+        u, v = at.detach().requires_grad_(True), bt.detach().requires_grad_(both)
+        tfn(u, v, **kw).sum().backward()
+        return (u.grad, v.grad) if both else (u.grad,)
+
+    return f, (lambda g: np.concatenate([t.numpy().ravel() for t in g]))
 
 
 def task(request):

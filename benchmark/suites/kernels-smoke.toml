@@ -8,7 +8,7 @@ batch = 8
 dyadic_order = 0
 static_kernel = "linear"
 sigma = 1.0
-modes = ["forward", "gradient"]
+modes = ["forward", "gradient", "gradient_first"]
 dtypes = ["Float64", "Float32"]
 
 [[sig_kernel.case]]
@@ -23,7 +23,7 @@ B2 = 6
 dyadic_order = 0
 static_kernel = "linear"
 sigma = 1.0
-modes = ["forward", "gradient"]
+modes = ["forward", "gradient", "gradient_first"]
 dtypes = ["Float64", "Float32"]
 
 [sig_gram.sweep]

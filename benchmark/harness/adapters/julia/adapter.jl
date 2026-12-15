@@ -13,7 +13,11 @@ using ChenSignatures, JSON, NPZ, Zygote
 const SUPPORTS = Dict(
     op => Dict("modes" => ["forward", "gradient"], "dtypes" => ["Float64", "Float32"],
                "devices" => ["cpu"])
-    for op in ("sig", "logsig", "sig_kernel", "sig_gram"))
+    for op in ("sig", "logsig"))
+for op in ("sig_kernel", "sig_gram")
+    SUPPORTS[op] = Dict("modes" => ["forward", "gradient", "gradient_first"],
+                        "dtypes" => ["Float64", "Float32"], "devices" => ["cpu"])
+end
 
 reply(x) = (println(stdout, JSON.json(x)); flush(stdout))
 
@@ -37,12 +41,16 @@ function kernel_task(req, T)
         x, y = load("x"), load("y")
         pairs(a, b) = [sig_kernel(a[:, :, i], b[:, :, i]; kw...) for i in axes(a, 3)]
         mode == "forward" && return (() -> pairs(x, y)), identity
-        f = () -> Zygote.gradient((a, b) -> sum(pairs(a, b)), x, y)
+        loss, a0, b0 = pairs, x, y
     else
         X, Y = load("X"), load("Y")
         mode == "forward" && return (() -> sig_gram(X, Y; kw...)), identity
-        f = () -> Zygote.gradient((a, b) -> sum(sig_gram(a, b; kw...)), X, Y)
+        loss, a0, b0 = ((a, b) -> sig_gram(a, b; kw...)), X, Y
     end
+    if mode == "gradient_first"
+        return (() -> Zygote.gradient(a -> sum(loss(a, b0)), a0)), g -> cflat(g[1])
+    end
+    f = () -> Zygote.gradient((a, b) -> sum(loss(a, b)), a0, b0)
     return f, g -> vcat(cflat(g[1]), cflat(g[2]))
 end
 

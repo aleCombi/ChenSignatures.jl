@@ -11,3 +11,7 @@ command = ["uv", "run", "--quiet", "--project", "adapters/python/iisignature",
 [pySigLib]
 command = ["uv", "run", "--quiet", "--project", "adapters/python/pysiglib",
            "python", "adapters/python/pysiglib/adapter.py"]
+
+[sigkernel]
+command = ["uv", "run", "--quiet", "--project", "adapters/python/sigkernel",
+           "python", "adapters/python/sigkernel/adapter.py"]

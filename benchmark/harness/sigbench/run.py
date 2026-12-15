@@ -28,6 +28,8 @@ from .ops import OPERATIONS, expected_shape
 # d=5, m=2), where ChenSignatures and pySigLib are within 1e-14 (2026-12-15).
 TOLERANCE = {("Float64", "forward"): 1e-9, ("Float64", "gradient"): 1e-5,
              ("Float32", "forward"): 1e-4, ("Float32", "gradient"): 1e-4}
+TOLERANCE.update({(dt, "gradient_first"): TOLERANCE[(dt, "gradient")]
+                  for dt in ("Float64", "Float32")})
 
 
 def machine() -> dict:
@@ -148,7 +150,7 @@ class Runner:
         row.update(first_ms=reply["first_ms"], min_ms=min(times),
                    median_ms=statistics.median(times), repeats=len(times))
         y = np.load(output)
-        if case.mode == "gradient":
+        if case.mode != "forward":
             y = y.reshape(-1)  # gradients are compared flattened (ops.py)
             np.save(output, y)
         shape = expected_shape(case.op, case.mode, case.params)
