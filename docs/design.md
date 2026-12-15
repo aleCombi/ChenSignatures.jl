@@ -1,0 +1,93 @@
+# Design
+
+The boundaries, invariants, and decisions this project has committed to,
+and any rules it adds to [metadoc.md](metadoc.md).
+
+## Boundaries
+
+- **The core package** (`src/`) owns every computation on the CPU: the
+  tensor algebra, `sig`, `logsig`, the signature kernels, the path
+  augmentations and their adjoints. Its hard dependencies are kept to
+  ChainRulesCore, StaticArrays, LinearAlgebra and PrecompileTools.
+- **AD backends live in package extensions** (`ext/`). The Enzyme and
+  Mooncake extensions only route those backends to the core's ChainRules
+  rules; they hold no math of their own.
+- **GPU code lives in a package extension**, loaded with KernelAbstractions
+  and GPUArraysCore and dispatching on `AbstractGPUArray`. The core does not
+  depend on any GPU package.
+- **The Python package** (`python/`, published as `chen-signatures`) is a
+  thin wrapper. All computation happens in Julia, reached through the C
+  entry points in `ChenSignatures.PyAPI` (`src/python_api.jl`); Python holds
+  no math.
+- **The user documentation** is `docs/src/`, built by Documenter and
+  published to the `gh-pages` branch. The other files in `docs/` are
+  internal and are not published.
+
+## Invariants
+
+- **The coefficient layout is fixed.** `sig` returns levels 1 to M
+  flattened into one vector, with the last letter of a word varying
+  fastest. `sig_words`, `sig_index`, the Python wrapper and user code all
+  index into it; changing it is a breaking release.
+- **A handwritten adjoint is used by every AD backend.** It is exposed as
+  a ChainRules `rrule`, and the Enzyme and Mooncake extensions list each
+  function with a rule. A rule missing from either list means that
+  backend differentiates the forward code instead, slower or not at all.
+- **Results match an independent reference.** `sig` and `logsig` are
+  tested against iisignature fixtures (`test/validation/`); GPU results are
+  tested against the CPU.
+- **The Python entry points and their Python declarations stay in the
+  same order.** `PyAPI`'s list of C names and `_SIGNATURES` in
+  `python/chen/_julia.py` are matched by position; a mismatch calls the
+  wrong function. Matching them by name is in [todo.md](todo.md).
+
+## Decisions
+
+- **A handwritten adjoint only where it is needed and demonstrably more
+  correct or faster than generic AD.** Otherwise the AD backends
+  differentiate the forward code. The signature backward pass is reversible: it
+  rebuilds each intermediate signature from the next one instead of
+  storing it, so memory does not grow with path length, where generic
+  reverse-mode AD stores every intermediate signature. Enzyme also cannot
+  differentiate the threaded Gram code. Functions built from these, such
+  as the truncated kernels, need no rule of their own. Each adjoint is
+  code to maintain, which is why they are not the default. What would
+  change it: an AD system that matches these adjoints on its own.
+
+- **GPU through KernelAbstractions with a handwritten adjoint kernel, not
+  through Reactant.** Zygote, Enzyme and Mooncake all use the adjoint kernel
+  through the ChainRules rule. Reactant compiles the forward kernel but
+  ignores custom rules and fails to differentiate the kernel itself
+  (Reactant 0.2.308, tested 2026-11-22). An array-level solver that
+  Reactant can differentiate was several times slower. What would change
+  it: Reactant supporting custom adjoints for kernels.
+
+- **The GPU tests run on JLArrays** (KernelAbstractions' CPU backend), so
+  CI covers the GPU code without a GPU. JLArrays checks bounds that
+  `@inbounds` hides on a real GPU, which has already caught an
+  out-of-bounds read.
+
+- **The Python wrapper starts libjulia itself, without juliacall.** Python
+  calls precompiled `@cfunction` entry points with raw pointers. This
+  brought the time to a first result from about 3.8 s down to about 0.8 s,
+  because juliacall and PythonCall compile their call path on first use.
+  If juliacall is already running, the wrapper reuses its runtime.
+  Rejected: juliacall + PythonCall, for the startup cost. What would
+  change it: juliacall's first call becoming cheap.
+
+- **The Python wrapper does not run Julia's `atexit` hook.** The hook
+  tears down Julia's event loop while worker threads are still running
+  during Python's shutdown, and an idle worker then segfaults. The wrapper
+  only disables its entry points and flushes Julia's output.
+
+- **The Python GPU path turns off torch's multithreaded autograd.** torch's
+  autograd worker threads deadlock when they call into CUDA.jl, which
+  yields to a scheduler on the blocked main thread.
+
+## Rules
+
+1. A commit that changes the public API updates the user documentation in
+   `docs/src/` in the same commit.
+2. A new handwritten adjoint ships with a benchmark or test showing it beats
+   generic AD, a finite-difference test, and entries in the Enzyme and
+   Mooncake extensions.

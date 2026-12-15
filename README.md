@@ -3,7 +3,9 @@
 [![CI](https://github.com/aleCombi/ChenSignatures.jl/actions/workflows/CI.yml/badge.svg?branch=master)](https://github.com/aleCombi/ChenSignatures.jl/actions/workflows/CI.yml?query=branch%3Amaster)
 [![Docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://aleCombi.github.io/ChenSignatures.jl)
 
-Fast truncated path signatures and log-signatures in Julia.
+Fast path signatures, log-signatures and signature kernels in Julia,
+differentiable with Zygote, Enzyme and Mooncake, with GPU Gram matrices
+and Python bindings.
 
 The signature of a path is the sequence of its iterated integrals, a graded
 feature map that characterises the path up to reparametrisation. It is
@@ -31,7 +33,7 @@ paths = randn(50, 3, 32)          # N × d × batch
 sig(paths, 4)                     # 120 × 32, threaded
 logsig(paths, basis)              # 32 × 32
 
-sig_kernel(path, randn(80, 3))    # untruncated signature kernel (PDE)
+sig_kernel(path ./ 10, randn(80, 3) ./ 10)  # untruncated signature kernel (PDE)
 sig_gram(paths; dyadic_order=1)   # 32 × 32 Gram matrix, threaded
 sig_gram(paths; static_kernel=RBFKernel(0.5))
 sig_gram(paths, 4)                # truncated at level 4
@@ -43,21 +45,37 @@ shortcuts), `rolling_sig` for sliding windows, and word labels (`sig_words`,
 and Mooncake, all running the same handwritten adjoints. See the
 [docs](https://aleCombi.github.io/ChenSignatures.jl).
 
-`sig_gram` also runs on GPU arrays (CUDA.jl, AMDGPU.jl, ...) through a
-KernelAbstractions extension, with a handwritten adjoint kernel for the gradient:
+`sig_gram` also runs on GPU arrays through a KernelAbstractions extension, with
+the linear and RBF static kernels and a handwritten adjoint kernel for the
+gradient. It is tested on CUDA:
 
 ```julia
 using CUDA
 K = sig_gram(CuArray(paths))      # 32 × 32 CuArray
 ```
 
-Python bindings: [`chen-signatures`](./python).
+## Python
 
-## Future work
+```bash
+pip install chen-signatures
+```
 
-- More static kernels (Matérn, rational quadratic, polynomial)
-- Neural / rough CDEs
-- GPU: static kernels other than linear and RBF, `sig`/`logsig` on GPU
+```python
+import chen, numpy as np
+chen.sig(np.random.randn(100, 3), m=4)   # shape (120,)
+```
+
+The first call installs a Julia runtime and precompiles the package, once per
+environment. See [`python/`](./python) for the full API.
+
+## Development
+
+```bash
+julia --project -e 'using Pkg; Pkg.test()'                     # Julia tests
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'         # docs, once
+julia --project=docs docs/make.jl                              # build docs/build
+cd python && uv sync --extra all && uv run pytest -m "not slow"  # Python tests
+```
 
 ## Citation
 
