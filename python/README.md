@@ -7,16 +7,6 @@ Fast rough path signatures for Python, powered by a high-performance Julia backe
 
 `chen-signatures` brings the speed and numerical stability of Julia’s **ChenSignatures.jl** to Python (through a thin ctypes layer, no juliacall), offering a modern, actively maintained alternative to existing signature libraries.
 
-Against pySigLib 4.1 (`benchmarks/vs_pysiglib.py`, RTX 2060 laptop, 8 threads):
-
-- **Signature kernels:** the Gram matrix and its gradient are 3–5× faster on CPU and
-  1.4–20× faster on GPU (largest for long paths in float32).
-- **Signatures and log-signatures:** comparable speed (between 0.5× and 1.6× depending on
-  the case); gradients 0.9–1.2×.
-- **Startup:** `import chen` takes 0.02 s and the first result arrives in under a
-  second (pySigLib: about 1.1 s). The first GPU call compiles kernels (about 15–20 s).
-
-
 ---
 
 ## Installation
@@ -96,64 +86,22 @@ called from torch's per-device worker threads.
 
 ## API
 
-### `sig(path, m)`
+| Function | What it computes |
+|---|---|
+| `sig(path, m)` | Truncated signature, levels 1..m, of an `(N, d)` path or an `(N, d, B)` batch |
+| `sig_length(d, m)` | Length of that signature |
+| `prepare_logsig(d, m)` | Lyndon basis for `logsig`, reusable across paths |
+| `logsig(path, basis)` | Log-signature in the Lyndon basis |
+| `rolling_sig(path, m, window_size)` | Signatures of rolling windows |
+| `sig_kernel(x, y)`, `sig_gram(X, Y)` | Signature kernel of a pair, Gram matrix of two batches |
+| `LinearKernel()`, `RBFKernel(sigma)` | Static kernels for `sig_kernel` / `sig_gram` |
+| `time_augment(path)`, `lead_lag(path)` | Path augmentations |
+| `sig_time`, `sig_leadlag`, `logsig_time`, `logsig_leadlag` | Signature or log-signature of the augmented path |
+| `install_gpu()` | Installs CUDA.jl for the GPU path, once |
 
-Compute a truncated signature up to level `m`.
-
-```python
-signature = chen.sig(path, m=3)
-```
-
-**Args:**
-- `path`: (N, d) array-like where N is path length, d is dimension
-- `m`: truncation level (positive integer)
-
-**Returns:** 1D numpy array of signature coefficients
-
----
-
-### `prepare_logsig(d, m)`
-
-Precompute and cache the Lyndon basis for log-signature computation.
-
-```python
-basis = chen.prepare_logsig(d=10, m=5)
-```
-
-**Args:**
-- `d`: path dimension (positive integer)
-- `m`: truncation level (positive integer)
-
-**Returns:** Basis cache object (reusable across multiple paths)
-
----
-
-### `logsig(path, basis)`
-
-Compute log-signatures using a precomputed Lyndon basis.
-
-```python
-basis = chen.prepare_logsig(d=10, m=5)
-logsig = chen.logsig(path, basis)
-```
-
-**Args:**
-- `path`: (N, d) array-like where N is path length, d is dimension
-- `basis`: Basis object from `prepare_logsig(d, m)`
-
-**Returns:** 1D numpy array of log-signature coefficients (Lyndon basis projection)
-
-**Note:** The `basis` object should match the dimension of your path. Prepare it once and reuse for multiple paths of the same dimension.
-
-### Path Augmentations
-
-```python
-augmented = chen.time_augment(path, Tspan=1.0)   # add time as first coordinate
-leadlag = chen.lead_lag(path)                    # standard lead–lag transform
-
-sig_time = chen.sig_time(path, m=3)              # = chen.sig(time_augment(path), 3)
-sig_leadlag = chen.sig_leadlag(path, m=3)        # = chen.sig(lead_lag(path), 3)
-```
+`chen.torch` has `sig`, `logsig`, `sig_kernel` and `sig_gram` on torch tensors,
+with autograd. Arguments, shapes and options are in each function's docstring:
+`help(chen.sig)`.
 
 ---
 
@@ -190,9 +138,8 @@ finishes before the `KeyboardInterrupt` is raised.
 
 ## Requirements
 
-- Python ≥ 3.9  
-- NumPy ≥ 1.20  
-- ~500MB disk space for Julia runtime
+- Python ≥ 3.10
+- NumPy ≥ 1.20
 
 ---
 

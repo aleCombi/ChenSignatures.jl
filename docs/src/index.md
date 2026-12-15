@@ -108,7 +108,7 @@ sig_leadlag(path, 4)   # = sig(lead_lag(path), 4)
 
 ## Python Wrapper
 
-A Python package **chen-signatures** provides the same high-performance functionality via `juliacall`:
+The Python package **chen-signatures** wraps this library: it starts Julia itself and calls precompiled entry points, with no juliacall dependency.
 
 ```bash
 pip install chen-signatures
@@ -126,7 +126,7 @@ signature = chen.sig(path, m=5)
 - PyPI: [https://pypi.org/project/chen-signatures/](https://pypi.org/project/chen-signatures/)
 - Python Documentation: [python/README.md](https://github.com/aleCombi/ChenSignatures.jl/blob/master/python/README.md)
 
-The Python wrapper supports NumPy arrays, PyTorch integration with autograd, and maintains the same performance characteristics as the Julia implementation.
+It takes NumPy arrays, and PyTorch tensors with autograd, on CPU, and on CUDA for `sig_kernel` and `sig_gram`.
 
 ---
 
