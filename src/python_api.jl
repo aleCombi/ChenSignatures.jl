@@ -8,7 +8,7 @@
 # errors are returned as -1, with the message from `c_lasterror`.
 module PyAPI
 
-using ..ChenSignatures: ChenSignatures, sig, logsig, sig_gram, LinearKernel, RBFKernel
+using ..ChenSignatures: ChenSignatures, sig, logsig, sig_gram, sig_kernel, LinearKernel, RBFKernel
 using ..ChenSignatures: BasisCache, _logsig_length
 using ChainRulesCore: rrule, unthunk, AbstractZero
 
@@ -71,6 +71,16 @@ sig_gram!(prec, out, x, Nx, Bx, y, Ny, By, d, sym, λ, kcode, σ, m, threaded) =
     nothing
 end
 
+# Kernels of B pairs (X[:, :, b], Y[:, :, b]) into out (length B); m > 0 as in _gram.
+sig_kernel!(prec, out, x, Nx, y, Ny, B, d, λ, kcode, σ, m, threaded) = byprec(prec) do T
+    X = wrap(T, x, Nx, d, B); Y = wrap(T, y, Ny, d, B)
+    k = m > 0 ? sig_kernel(X, Y, Int(m); threaded) :
+                sig_kernel(X, Y; dyadic_order = Int(λ), static_kernel = static_kernel(kcode, σ),
+                           threaded)
+    copyto!(wrap(T, out, length(k)), k)
+    nothing
+end
+
 # ---------------------------------------------------------------------------
 # Forward with a pullback (for autograd): the inputs are copied, since the pullback
 # outlives the Python buffers; `pull!` writes the cotangents into Python buffers.
@@ -112,6 +122,13 @@ sig_gram_fwd!(prec, out, x, Nx, Bx, y, Ny, By, d, sym, λ, kcode, σ, threaded) 
     Y = copy(wrap(T, y, Ny, d, By))
     K, back = rrule(sig_gram, X, Y; dyadic_order = Int(λ), static_kernel = κ, threaded)
     _record(T, out, K, back, (size(X), size(Y)))
+end
+
+sig_kernel_fwd!(prec, out, x, Nx, y, Ny, B, d, λ, kcode, σ, threaded) = byprec(prec) do T
+    X = copy(wrap(T, x, Nx, d, B)); Y = copy(wrap(T, y, Ny, d, B))
+    k, back = rrule(sig_kernel, X, Y; dyadic_order = Int(λ),
+                    static_kernel = static_kernel(kcode, σ), threaded)
+    _record(T, out, k, back, (size(X), size(Y)))
 end
 
 function pull!(pb::Pullback{T}, ybar, outs::Integer...) where {T}
@@ -181,6 +198,14 @@ c_sig_gram_fwd(prec::I, out::P, x::P, Nx::I, Bx::I, y::P, Ny::I, By::I, d::I, sy
                λ::I, kcode::I, σ::Float64, th::I, hout::Ptr{Int}) =
     guard_handle(() -> sig_gram_fwd!(prec, addr(out), addr(x), Nx, Bx, addr(y), Ny, By, d,
                                      sym != 0, λ, kcode, σ, th != 0), hout)
+c_sig_kernel(prec::I, out::P, x::P, Nx::I, y::P, Ny::I, B::I, d::I, λ::I, kcode::I,
+             σ::Float64, m::I, th::I) =
+    guard(() -> sig_kernel!(prec, addr(out), addr(x), Nx, addr(y), Ny, B, d, λ, kcode, σ, m,
+                            th != 0))
+c_sig_kernel_fwd(prec::I, out::P, x::P, Nx::I, y::P, Ny::I, B::I, d::I, λ::I, kcode::I,
+                 σ::Float64, th::I, hout::Ptr{Int}) =
+    guard_handle(() -> sig_kernel_fwd!(prec, addr(out), addr(x), Nx, addr(y), Ny, B, d, λ,
+                                       kcode, σ, th != 0), hout)
 # Pullback h applied to the cotangent at ybar; cotangents written to o1 (and o2 if nonzero).
 c_pull(h::I, ybar::P, o1::P, o2::P) =
     guard(() -> (pb = lookup(h); o2 == C_NULL ? pull!(pb, addr(ybar), addr(o1)) :
@@ -198,7 +223,8 @@ end
 # The function pointer table, in the order chen/_julia.py expects. @cfunction pointers
 # are only valid in the running process: filled by __init__.
 const CNAMES = ("sig", "prepare", "logsig_length", "logsig", "sig_gram", "sig_fwd",
-                "logsig_fwd", "sig_gram_fwd", "pull", "release", "nthreads", "lasterror")
+                "logsig_fwd", "sig_gram_fwd", "pull", "release", "nthreads", "lasterror",
+                "sig_kernel", "sig_kernel_fwd")
 const CPTRS = Vector{Ptr{Cvoid}}(undef, length(CNAMES))
 
 function cpointers()
@@ -215,6 +241,8 @@ function cpointers()
         @cfunction(c_release, Cint, (I,)),
         @cfunction(c_nthreads, Int, ()),
         @cfunction(c_lasterror, Int, (Ptr{UInt8}, I)),
+        @cfunction(c_sig_kernel, Cint, (I, P, P, I, P, I, I, I, I, I, Float64, I, I)),
+        @cfunction(c_sig_kernel_fwd, Cint, (I, P, P, I, P, I, I, I, I, I, Float64, I, Ptr{Int})),
     ]
 end
 
@@ -282,6 +310,17 @@ function _workload(shapes)
                 c_sig_gram_fwd(prec, vp(K), vp(P), 4, 3, vp(P), 4, 3, 2, sym, 0, kcode, 1.0, th,
                                Base.unsafe_convert(Ptr{Int}, h))
                 c_pull(h[], vp(K), vp(P), sym == 1 ? C_NULL : vp(P)); c_release(h[])
+            end
+        end
+        k = zeros(T, 3)
+        GC.@preserve P k for th in (0, 1)
+            for (kcode, m) in ((0, 0), (1, 0), (0, 3))
+                c_sig_kernel(prec, vp(k), vp(P), 4, vp(P), 4, 3, 2, 0, kcode, 1.0, m, th)
+            end
+            for kcode in (0, 1)
+                c_sig_kernel_fwd(prec, vp(k), vp(P), 4, vp(P), 4, 3, 2, 0, kcode, 1.0, th,
+                                 Base.unsafe_convert(Ptr{Int}, h))
+                c_pull(h[], vp(k), vp(P), vp(P)); c_release(h[])
             end
         end
     end

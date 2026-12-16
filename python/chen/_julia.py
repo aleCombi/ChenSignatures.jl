@@ -41,6 +41,8 @@ _SIGNATURES = {
     "release":       (c.c_int, [I]),
     "nthreads":      (I, []),
     "lasterror":     (I, [c.c_char_p, I]),
+    "sig_kernel":    (c.c_int, [I, P, P, I, P, I, I, I, I, I, D, I, I]),
+    "sig_kernel_fwd": (c.c_int, [I, P, P, I, P, I, I, I, I, I, D, I, PI]),
 }
 _GPU_SIGNATURES = {
     "sig_gram":      (c.c_int, [I, P, P, I, I, P, I, I, I, I, I, I, D]),

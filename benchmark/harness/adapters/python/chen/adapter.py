@@ -3,10 +3,11 @@
 The NumPy API takes Julia's layout, (N, d, batch); the conversion from the
 harness's (batch, N, d) is setup, outside the timed region. Gradients go
 through ``chen.torch``, which is batch-first, as its users would call it.
-``sig_kernel`` computes one pair, so a batch of pairs is a loop, as a user
-would write it.
+A release whose ``sig_kernel`` takes a batch of pairs gets one call; an older
+one computes one pair, and a batch of pairs is a loop, as a user would write it.
 """
 
+import inspect
 import os
 import sys
 from pathlib import Path
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from adapter_protocol import serve  # noqa: E402
 
 torch.set_num_threads(THREADS)
+BATCHED_KERNEL = "threaded" in inspect.signature(chen.sig_kernel).parameters
 DTYPES = {"Float64": np.float64, "Float32": np.float32}
 SUPPORTS = {
     op: {"modes": ["forward", "gradient"], "dtypes": ["Float64", "Float32"], "devices": ["cpu"]}
@@ -77,19 +79,21 @@ def task(request):
 
     kw = {"dyadic_order": p["dyadic_order"], "static_kernel": static_kernel(p)}
     a, b = (load("x"), load("y")) if op == "sig_kernel" else (load("X"), load("Y"))
-    if mode == "forward":
-        if op == "sig_kernel":
+    if op == "sig_kernel" and not BATCHED_KERNEL:
+        if mode == "forward":
             return (lambda: np.array([chen.sig_kernel(a[i], b[i], **kw) for i in range(len(a))])), \
                 (lambda y: y)
-        A, B = julia_layout(a), julia_layout(b)
-        return (lambda: chen.sig_gram(A, B, **kw)), (lambda y: y)
-    if op == "sig_kernel":
         # unbind, whose backward stacks once, rather than u[i], whose backward
         # builds a full-size tensor per pair.
         fn = lambda u, v: torch.stack([ct.sig_kernel(p, q, **kw)  # noqa: E731
                                        for p, q in zip(u.unbind(0), v.unbind(0))])
-    else:
-        fn = lambda u, v: ct.sig_gram(u, v, **kw)  # noqa: E731
+        return grad(fn, [a, b])
+    if mode == "forward":
+        A, B = julia_layout(a), julia_layout(b)
+        f = chen.sig_kernel if op == "sig_kernel" else chen.sig_gram
+        return (lambda: f(A, B, **kw)), (lambda y: y)
+    f = ct.sig_kernel if op == "sig_kernel" else ct.sig_gram
+    fn = lambda u, v: f(u, v, **kw)  # noqa: E731
     return grad(fn, [a, b])
 
 

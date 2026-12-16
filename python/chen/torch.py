@@ -214,9 +214,57 @@ def sig_gram(X, Y=None, *, dyadic_order: int = 0, static_kernel=None, threaded: 
     return _GramFn.apply(X, Y, Y is None, int(dyadic_order), kcode, sigma, bool(threaded))
 
 
-def sig_kernel(x, y, *, dyadic_order: int = 0, static_kernel=None):
-    """Signature kernel k(x, y) of two paths (N, d), (M, d): a 0-dim tensor, differentiable."""
-    _check_path(x, "x", (2,))
-    _check_path(y, "y", (2,))
-    return sig_gram(x[None], y[None], dyadic_order=dyadic_order, static_kernel=static_kernel,
-                    threaded=False)[0, 0]
+class _KernelFn(torch.autograd.Function):
+    """Kernels of a batch of pairs (B, N, d), (B, M, d) -> (B,), on the CPU."""
+
+    @staticmethod
+    def forward(ctx, X, Y, dyadic_order, kcode, sigma, threaded):
+        prec = _prec(X)
+        Xc, Yc = _julia_layout(X), _julia_layout(Y)          # Julia (N, d, B), (M, d, B)
+        B, Nx, d = X.shape
+        out = torch.empty(B, dtype=X.dtype)
+        args = (prec, out.data_ptr(), Xc.data_ptr(), Nx, Yc.data_ptr(), Y.shape[1], B, d,
+                dyadic_order, kcode, sigma)
+        a = api()
+        if ctx.needs_input_grad[0] or ctx.needs_input_grad[1]:
+            ctx.pb = new_handle(a.sig_kernel_fwd, *args, int(threaded))
+            ctx.xshape, ctx.yshape = Xc.shape, Yc.shape
+        else:
+            a.sig_kernel(*args, 0, int(threaded))
+        return out
+
+    @staticmethod
+    def backward(ctx, g):
+        g = g.detach().contiguous()
+        Xbar = torch.empty(ctx.xshape, dtype=g.dtype)
+        Ybar = torch.empty(ctx.yshape, dtype=g.dtype)
+        api().pull(ctx.pb.h, g.data_ptr(), Xbar.data_ptr(), Ybar.data_ptr())
+        ctx.pb = None
+        return _from_julia_layout(Xbar), _from_julia_layout(Ybar), None, None, None, None
+
+
+def sig_kernel(x, y, *, dyadic_order: int = 0, static_kernel=None, threaded: bool = True):
+    """
+    Signature kernel of two paths (N, d), (M, d): a 0-dim tensor; or of a batch of
+    pairs (B, N, d), (B, M, d): a (B,) tensor, k[b] = k(x[b], y[b]), the pairs solved
+    together on the CPU. Differentiable. CUDA batches run pair by pair on the GPU Gram
+    kernels.
+    """
+    _check_path(x, "x", (2, 3))
+    _check_path(y, "y", (x.dim(),))
+    if x.dim() == 2:
+        return sig_gram(x[None], y[None], dyadic_order=dyadic_order, static_kernel=static_kernel,
+                        threaded=False)[0, 0]
+    if y.shape[2] != x.shape[2]:
+        raise ValueError(f"x and y must have the same dimension d, got {x.shape[2]} and {y.shape[2]}")
+    if y.shape[0] != x.shape[0]:
+        raise ValueError(f"x and y must hold the same number of paths, got {x.shape[0]} and {y.shape[0]}")
+    if y.dtype != x.dtype or y.device != x.device:
+        raise ValueError("x and y must have the same dtype and device")
+    if dyadic_order < 0:
+        raise ValueError(f"dyadic_order must be non-negative, got {dyadic_order}")
+    if x.is_cuda:
+        return torch.stack([sig_kernel(p, q, dyadic_order=dyadic_order, static_kernel=static_kernel)
+                            for p, q in zip(x, y)])
+    kcode, sigma = _kernel_code(static_kernel)
+    return _KernelFn.apply(x, y, int(dyadic_order), kcode, sigma, bool(threaded))

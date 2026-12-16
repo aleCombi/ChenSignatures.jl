@@ -21,6 +21,22 @@ def test_sig_gram_matches_sig_kernel():
     np.testing.assert_allclose(chen.sig_gram(X), chen.sig_gram(X, X), rtol=1e-12)
 
 
+def test_batched_sig_kernel_matches_pairs():
+    X, Y = paths(12, 3, 5), paths(9, 3, 5)
+    for kw in ({}, {"dyadic_order": 1, "static_kernel": chen.RBFKernel(0.5)}, {"m": 3}):
+        k = chen.sig_kernel(X, Y, **kw)
+        assert k.shape == (5,)
+        np.testing.assert_allclose(k, [chen.sig_kernel(X[:, :, b], Y[:, :, b], **kw) for b in range(5)],
+                                   rtol=1e-12)
+    k32 = chen.sig_kernel(X.astype(np.float32), Y.astype(np.float32), threaded=False)
+    assert k32.dtype == np.float32
+    np.testing.assert_allclose(k32, chen.sig_kernel(X, Y), rtol=1e-5)
+    with pytest.raises(ValueError):
+        chen.sig_kernel(X, Y[:, :, :4])
+    with pytest.raises(ValueError):
+        chen.sig_kernel(X, Y[:, :, 0])
+
+
 def test_truncated_kernel_is_inner_product_of_signatures():
     x, y = paths(10, 2), paths(8, 2)
     k = chen.sig_kernel(x, y, m=4)
@@ -111,6 +127,19 @@ def test_torch_sig_gram_grad():
     Ws = torch.randn(3, 3, dtype=torch.float64)
     _fd_check(lambda x: (ct.sig_gram(x) * Ws).sum(), X)
     _fd_check(lambda x: ct.sig_kernel(x[0], Y[1]), X)
+
+
+def test_torch_batched_sig_kernel_grad():
+    X = torch.tensor(np.transpose(paths(9, 2, 6), (2, 0, 1)))          # (B, N, d)
+    Y = torch.tensor(np.transpose(paths(7, 2, 6), (2, 0, 1)))
+    w = torch.randn(6, dtype=torch.float64)
+    for kw in ({}, {"static_kernel": chen.RBFKernel(0.4), "dyadic_order": 1}):
+        k = ct.sig_kernel(X, Y, **kw)
+        assert k.shape == (6,)
+        np.testing.assert_allclose(k.numpy(), [ct.sig_kernel(X[b], Y[b], **kw).item() for b in range(6)],
+                                   rtol=1e-12)
+        _fd_check(lambda x: (ct.sig_kernel(x, Y, **kw) * w).sum(), X)
+        _fd_check(lambda y: (ct.sig_kernel(X, y, **kw) * w).sum(), Y)
 
 
 def test_torch_sig_gram_cuda_matches_cpu():

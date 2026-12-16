@@ -227,15 +227,34 @@ def sig_gram(X, Y=None, *, dyadic_order: int = 0, static_kernel=None, m: int = N
     return out
 
 
-def sig_kernel(x, y, *, dyadic_order: int = 0, static_kernel=None, m: int = None) -> float:
+def sig_kernel(x, y, *, dyadic_order: int = 0, static_kernel=None, m: int = None,
+               threaded: bool = True):
     """
-    Signature kernel k(x, y) of two paths (N, d) and (M, d); keywords as `sig_gram`.
+    Signature kernel k(x, y) of two paths (N, d) and (M, d), as a float; or of a batch
+    of pairs, x (N, d, B) and y (M, d, B), as a (B,) array with k[b] = k(x[:, :, b],
+    y[:, :, b]), the pairs solved together (much faster than a loop). Keywords as
+    `sig_gram`.
     """
-    xa, _ = _as_path(x, (2,), "x")
-    ya, _ = _as_path(y, (2,), "y")
-    K = sig_gram(xa[:, :, None], ya[:, :, None].astype(xa.dtype), dyadic_order=dyadic_order,
-                 static_kernel=static_kernel, m=m, threaded=False)
-    return float(K[0, 0])
+    xa, prec = _as_path(x, (2, 3), "x")
+    ya, _ = _as_path(y, (xa.ndim,), "y")
+    ya = np.asfortranarray(ya.astype(xa.dtype, copy=False))
+    if xa.ndim == 2:
+        xa, ya = xa[:, :, None], ya[:, :, None]
+    if ya.shape[1] != xa.shape[1]:
+        raise ValueError(f"x and y must have the same dimension d, got {xa.shape[1]} and {ya.shape[1]}")
+    if ya.shape[2] != xa.shape[2]:
+        raise ValueError(f"x and y must hold the same number of paths, got {xa.shape[2]} and {ya.shape[2]}")
+    if dyadic_order < 0:
+        raise ValueError(f"dyadic_order must be non-negative, got {dyadic_order}")
+    kcode, sigma = _kernel_code(static_kernel)
+    if m is not None and kcode != 0:
+        raise ValueError("static_kernel applies to the untruncated kernel only, not with m")
+    mm = 0 if m is None else _check_level(m)
+    Nx, d, B = xa.shape
+    out = np.empty(B, dtype=xa.dtype)
+    _api().sig_kernel(prec, out.ctypes.data, xa.ctypes.data, Nx, ya.ctypes.data, ya.shape[0], B,
+                      d, int(dyadic_order), kcode, sigma, mm, int(bool(threaded)))
+    return float(out[0]) if np.ndim(x) == 2 else out
 
 
 # ============================================================================

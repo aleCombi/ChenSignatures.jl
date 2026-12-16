@@ -50,6 +50,26 @@ const PA = ChenSignatures.PyAPI
     @test Ȳ ≈ gY
     @test isempty(PA.REGISTRY)
 
+    # Batched kernel of pairs (X[:, :, b], Yp[:, :, b]), and its pullback
+    Yp = 0.1 .* cumsum(randn(15, 3, 4); dims = 1)
+    k, w = zeros(4), randn(4)
+    X̄, Ȳ = zeros(size(X)), zeros(size(Yp))
+    GC.@preserve X Yp k w X̄ Ȳ begin
+        @test PA.c_sig_kernel(64, vp(k), vp(X), 20, vp(Yp), 15, 4, 3, 1, 1, 0.5, 0, 0) == 0
+        @test k ≈ sig_kernel(X, Yp; dyadic_order = 1, static_kernel = RBFKernel(0.5))
+        @test PA.c_sig_kernel(64, vp(k), vp(X), 20, vp(Yp), 15, 4, 3, 0, 0, 1.0, 3, 1) == 0
+        @test k ≈ sig_kernel(X, Yp, 3)
+        @test PA.c_sig_kernel_fwd(64, vp(k), vp(X), 20, vp(Yp), 15, 4, 3, 1, 0, 1.0, 1, hp(h)) == 0
+        @test PA.c_pull(h[], vp(w), vp(X̄), vp(Ȳ)) == 0
+    end
+    PA.c_release(h[])
+    _, pb = ChainRulesCore.rrule(sig_kernel, X, Yp; dyadic_order = 1)
+    _, gX, gY = pb(w)
+    @test k ≈ sig_kernel(X, Yp; dyadic_order = 1)
+    @test X̄ ≈ gX
+    @test Ȳ ≈ gY
+    @test isempty(PA.REGISTRY)
+
     addr, len = PA.cpointers_table()
     @test len == length(PA.CNAMES) && addr != 0
 end
