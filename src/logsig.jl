@@ -493,18 +493,9 @@ function _log_pullback!(ws::LogSigBackWorkspace{T,D,M}) where {T,D,M}
     return Xb
 end
 
-# ∂L/∂path for one path, given ȳ = ∂L/∂logsig. Uses the stored flattened
-# signature `sflat` if given, otherwise recomputes it.
-function _logsig_vjp!(xbar::AbstractMatrix{T}, path::AbstractMatrix{T}, ybar::AbstractVector,
-                      basis::BasisCache, coords::Symbol,
-                      ws::LogSigBackWorkspace{T,D,M}, sflat=nothing) where {T,D,M}
-    S = ws.fwd.S
-    if sflat === nothing
-        signature_path!(S, path, ws.fwd.sws)
-    else
-        _unflatten!(S, sflat)
-    end
-
+# ws.Xb = ∂L/∂S for the signature in ws.fwd.S, given ȳ = ∂L/∂logsig.
+function _log_coords_pullback!(ws::LogSigBackWorkspace{T,D,M}, ybar::AbstractVector,
+                               basis::BasisCache, coords::Symbol) where {T,D,M}
     # ȳ -> ∂L/∂log(S) as a dense tensor
     g = ws.Gl.coeffs; s1 = ws.Gl.offsets[2]
     fill!(g, zero(T))
@@ -523,8 +514,21 @@ function _logsig_vjp!(xbar::AbstractMatrix{T}, path::AbstractMatrix{T}, ybar::Ab
             g[s1 + f] = v[j]
         end
     end
+    return _log_pullback!(ws)
+end
 
-    _log_pullback!(ws)
+# ∂L/∂path for one path, given ȳ = ∂L/∂logsig. Uses the stored flattened
+# signature `sflat` if given, otherwise recomputes it.
+function _logsig_vjp!(xbar::AbstractMatrix{T}, path::AbstractMatrix{T}, ybar::AbstractVector,
+                      basis::BasisCache, coords::Symbol,
+                      ws::LogSigBackWorkspace{T,D,M}, sflat=nothing) where {T,D,M}
+    S = ws.fwd.S
+    if sflat === nothing
+        signature_path!(S, path, ws.fwd.sws)
+    else
+        _unflatten!(S, sflat)
+    end
+    _log_coords_pullback!(ws, ybar, basis, coords)
     return sig_pullback!(xbar, path, S, ws.Xb, ws.bws)   # rewinds S
 end
 
@@ -536,21 +540,48 @@ end
 
 function _logsig_vjp_batch(paths::AbstractArray{T,3}, Ybar::AbstractMatrix, basis, coords,
                            threaded::Bool, ::Val{D}, ::Val{M}, Sg=nothing) where {T,D,M}
-    sv(b) = Sg === nothing ? nothing : view(Sg, :, b)
+    Sg === nothing || return _logsig_vjp_batch_sig(paths, Ybar, basis, coords, threaded,
+                                                   Val(D), Val(M), Sg)
     N, _, B = size(paths)
     X̄ = zeros(T, N, D, B)
     if threaded
         Threads.@threads for b in 1:B
             local wsb = LogSigBackWorkspace{T,D,M}()
             _logsig_vjp!(@view(X̄[:, :, b]), @view(paths[:, :, b]), @view(Ybar[:, b]),
-                         basis, coords, wsb, sv(b))
+                         basis, coords, wsb)
         end
     else
         ws = LogSigBackWorkspace{T,D,M}()
         for b in 1:B
             _logsig_vjp!(@view(X̄[:, :, b]), @view(paths[:, :, b]), @view(Ybar[:, b]),
-                         basis, coords, ws, sv(b))
+                         basis, coords, ws)
         end
     end
     return X̄
+end
+
+# With the signatures Sg stored: ∂L/∂S for every path first (cheap), then the
+# batched reverse pass of `sig`, which takes the whole batch at once.
+function _logsig_vjp_batch_sig(paths::AbstractArray{T,3}, Ybar::AbstractMatrix, basis, coords,
+                               threaded::Bool, ::Val{D}, ::Val{M}, Sg) where {T,D,M}
+    B = size(paths, 3)
+    Sbar = similar(Sg, T)
+    work = function (tid, ntask)
+        ws = LogSigBackWorkspace{T,D,M}()
+        for b in tid:ntask:B
+            _unflatten!(ws.fwd.S, view(Sg, :, b))
+            _log_coords_pullback!(ws, view(Ybar, :, b), basis, coords)
+            _copy_levels!(Sbar, b, ws.Xb)
+        end
+        return nothing
+    end
+    ntask = threaded ? min(Threads.nthreads(), B) : 1
+    if ntask == 1
+        work(1, 1)
+    else
+        @sync for t in 1:ntask
+            Threads.@spawn work(t, ntask)
+        end
+    end
+    return _sig_vjp_batch(paths, Val(D), Val(M), Sg, Sbar, threaded)
 end
