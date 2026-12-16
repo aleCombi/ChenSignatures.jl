@@ -282,8 +282,9 @@ sigs = sig(paths, 4; threaded=false)
 ```
 
 # Performance Notes
-- For `Float32`/`Float64` paths of small dimension (d ≤ 8 for Float64, d ≤ 16 for
-  Float32), several paths are computed at once, one per SIMD lane.
+- For `Float32`/`Float64` paths of small dimension (d ≤ 10 for Float64, d ≤ 16 for
+  Float32), several paths are computed at once, one per SIMD lane, in the forward
+  pass and in the gradient.
 - With `threaded=true` (default) the batch is split over `Threads.nthreads()` tasks.
   Threading overhead may not be worth it for very small batches (B < 10).
 
