@@ -46,6 +46,22 @@ using .LyndonReference: build_L, project_to_lyndon
         @test Y ≈ hcat([logsig(P[:, :, i], b; coords=coords) for i in 1:16]...)
     end
 
+    @testset "batched equals per-path around the SIMD lane widths ($T)" for
+            T in (Float64, Float32)
+        b = prepare(2, 4)
+        for B in (1, 3, 5, 9, 13), thr in (false, true)
+            P = T.(0.3 .* cumsum(randn(9, 2, B); dims=1))
+            Y = logsig(P, b; threaded=thr)
+            @test Y ≈ hcat([logsig(P[:, :, i], b) for i in 1:B]...) rtol = (T == Float64 ? 1e-12 : 1e-5)
+            y, back = ChainRulesCore.rrule(logsig, P, b; threaded=thr)
+            @test y ≈ Y
+            Ȳ = T.(randn(size(Y)))
+            G = back(Ȳ)[2]
+            @test G ≈ cat([ChainRulesCore.rrule(logsig, P[:, :, i], b)[2](Ȳ[:, i])[2]
+                           for i in 1:B]...; dims=3) rtol = (T == Float64 ? 1e-10 : 1e-4)
+        end
+    end
+
     @testset "gradient matches ForwardDiff (N=$N, d=$d, m=$m, $coords)" for
             (N, d, m) in [(2, 1, 3), (5, 2, 1), (10, 2, 5), (20, 3, 4), (8, 8, 3)],
             coords in (:lyndon, :words, :expanded)

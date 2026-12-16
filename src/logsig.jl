@@ -364,6 +364,15 @@ function _logsig_batch(paths::AbstractArray{T,3}, basis, coords, threaded,
                        ::Val{D}, ::Val{M}; keep_sig::Bool=false) where {T,D,M}
     B = size(paths, 3)
     Y = Matrix{T}(undef, _logsig_length(basis, coords), B)
+    W = _lane_plan(T, D, B, threaded)
+    if W > 0
+        # the signatures dominate the cost: compute them with the lane kernel of
+        # the batched `sig`, then take each one's log
+        Sg = Matrix{T}(undef, sum(D^k for k in 1:M), B)
+        _sig_batch_lanes!(Sg, paths, Val(D), Val(M), Val(W), threaded)
+        _logsig_from_sigs!(Y, Sg, basis, coords, threaded, Val(D), Val(M))
+        return keep_sig ? (Y, Sg) : Y
+    end
     Sg = keep_sig ? Matrix{T}(undef, sum(D^k for k in 1:M), B) : nothing
     sv(b) = Sg === nothing ? nothing : view(Sg, :, b)
     if threaded
@@ -378,6 +387,30 @@ function _logsig_batch(paths::AbstractArray{T,3}, basis, coords, threaded,
         end
     end
     return keep_sig ? (Y, Sg) : Y
+end
+
+# Column b of Y = coordinates of log(S_b), for the flattened signatures in Sg.
+function _logsig_from_sigs!(Y::AbstractMatrix{T}, Sg::AbstractMatrix{T}, basis, coords,
+                            threaded::Bool, ::Val{D}, ::Val{M}) where {T,D,M}
+    B = size(Sg, 2)
+    work = function (tid, ntask)
+        ws = LogSigWorkspace{T,D,M}()
+        for b in tid:ntask:B
+            _unflatten!(ws.S, view(Sg, :, b))
+            _log_levels!(ws.Lg, ws.S, ws.P, ws.Q)
+            _write_coords!(view(Y, :, b), ws.Lg, basis, coords)
+        end
+        return nothing
+    end
+    ntask = threaded ? min(Threads.nthreads(), B) : 1
+    if ntask == 1
+        work(1, 1)
+    else
+        @sync for t in 1:ntask
+            Threads.@spawn work(t, ntask)
+        end
+    end
+    return Y
 end
 
 # ============================================================================

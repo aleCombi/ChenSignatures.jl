@@ -67,7 +67,9 @@ answer goes to design.md and the entry is deleted. -->
   batch 32, 1 thread), 3x at m=6, and up to 2.6x on small problems at 4
   threads, where threading overhead likely dominates; ours are 2x faster
   at N=10000 (2026-12-15, `benchmark/suites/comparison.toml`). Forward
-  passes lead or tie, except m=6 (1.7x) and `logsig` at d=2 (2.8x).
+  passes lead or tie, except `sig` at m=6 (1.7x). The `logsig` gradient
+  is the `sig` reverse pass plus a log adjoint under 1% of its time
+  (2026-12-16), so it speeds up with `sig`'s.
 - **Our previous release in the comparison,** pinned by version, so the
   weekly run also shows a regression between releases.
 - **The last version that worked, for a library that breaks,** in the
