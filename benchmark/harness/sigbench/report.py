@@ -206,10 +206,16 @@ def _svg(fig) -> str:
 def _ratio_axis(ax):
     """Log y-axis of ratios, labelled 0.5×, 1×, 2× rather than in powers of ten."""
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
-    ax.axhline(1, color="black", linewidth=0.8)
     ax.set_yscale("log")
     lo, hi = ax.get_ylim()
-    ax.set_ylim(min(lo, 0.8), max(hi, 1.25))
+    lo, hi = min(lo, 0.8) / 1.1, max(hi, 1.25) * 1.15  # room for the outer markers
+    ax.set_ylim(lo, hi)
+    # Parity: above the line we are faster; the shaded band below is where they are.
+    ax.axhspan(lo, 1, color="#d62728", alpha=0.07, linewidth=0, zorder=0)
+    ax.axhline(1, color="black", linewidth=1.6, zorder=1)
+    ax.annotate("same speed", xy=(1, 1), xycoords=("axes fraction", "data"),
+                xytext=(-3, -2), textcoords="offset points", fontsize=7,
+                ha="right", va="top", color="#555")
     ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:g}×"))
     ax.yaxis.set_minor_formatter(NullFormatter())
