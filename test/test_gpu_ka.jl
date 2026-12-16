@@ -37,6 +37,19 @@ struct _OtherKernel <: ChenSignatures.StaticKernel end
         @test Array(K) ≈ sig_gram(Float64.(X), Float64.(Y)) rtol = 1e-5
     end
 
+    @testset "Float32 stays close to Float64 (λ=2, $(nameof(typeof(κ))))" for κ in
+            (LinearKernel(), RBFKernel(0.5))
+        relerr(a, b) = maximum(abs.(Array(a) .- b)) / maximum(abs.(b))
+        bw(n, B) = Float32.(cumsum(randn(n, 2, B) ./ sqrt(n); dims = 1))
+        X, Y, W = bw(60, 2), bw(60, 2), randn(Float32, 2, 2)
+        kw = (dyadic_order = 2, static_kernel = κ)
+        X64, Y64 = Float64.(X), Float64.(Y)
+        @test relerr(sig_gram(JLArray(X), JLArray(Y); kw...), sig_gram(X64, Y64; kw...)) < 1e-5
+        _, pb = ChainRulesCore.rrule(sig_gram, JLArray(X), JLArray(Y); kw...)
+        _, pbc = ChainRulesCore.rrule(sig_gram, X64, Y64; kw...)
+        @test relerr(pb(JLArray(W))[2], pbc(Float64.(W))[2]) < 1e-5
+    end
+
     @testset "Zygote through the rrule" begin
         X, Y, W = paths(8, 2, 2), paths(9, 2, 3), randn(2, 3)
         g = Zygote.gradient((x, y) -> sum(JLArray(W) .* sig_gram(x, y)), JLArray(X), JLArray(Y))

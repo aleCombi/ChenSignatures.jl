@@ -140,6 +140,9 @@ end
 # `src` may be the same array as `g`: it is read at level i+1 and g is written
 # at level i, which do not overlap.
 #
+# z̄ gets its own accumulator per call, added to `zbar` at the end, rather than one
+# running sum over every chain and level of the step (docs/design.md, Float32 accuracy).
+#
 # Two loop shapes, picked at compile time from D (measured per step):
 # - small D: one fused row loop is fastest (D = 4: 3.7 vs 5.2 μs, D = 8: 14 vs 18);
 # - large D: two passes with @simd inner loops (D = 16: 28 vs 47 μs).
@@ -150,6 +153,7 @@ const _ADJOINT_TWO_PASS_MIN_D = 12
     src::Vector{T}, so::Int, U::Vector{T}, u0::Int,
     z::SVector{D,T}, c::T, len::Int,
 ) where {D,T}
+    zl = zero(MVector{D,T})
     if D < _ADJOINT_TWO_PASS_MIN_D
         @inbounds for r in 1:len
             base = so + (r - 1) * D
@@ -158,12 +162,13 @@ const _ADJOINT_TWO_PASS_MIN_D = 12
             for d in 1:D
                 vb = src[base + d]
                 acc = muladd(vb, z[d], acc)
-                zbar[d] = muladd(c * vb, ur, zbar[d])
+                zl[d] = muladd(c * vb, ur, zl[d])
             end
             ubar = c * acc
             out[r] = ubar
             g[gi + r] += ubar
         end
+        zbar .+= zl
         return nothing
     end
     @inbounds for r in 1:len
@@ -180,9 +185,10 @@ const _ADJOINT_TWO_PASS_MIN_D = 12
         base = so + (r - 1) * D
         cu = c * U[u0 + r]
         @simd for d in 1:D
-            zbar[d] = muladd(cu, src[base + d], zbar[d])
+            zl[d] = muladd(cu, src[base + d], zl[d])
         end
     end
+    zbar .+= zl
     return nothing
 end
 

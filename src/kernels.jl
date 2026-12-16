@@ -12,14 +12,25 @@
 # second difference of κ over the cell's corners,
 #     G[p, q] = κ(x_{p+1}, y_{q+1}) − κ(x_{p+1}, y_q) − κ(x_p, y_{q+1}) + κ(x_p, y_q).
 # The gradient is the adjoint of that recurrence (backward over the grid).
+#
+# Both sweeps are written in increment form. With A = 1 + α, B = 1 − β, a cell adds
+#     E = (K[i+1,j] + K[i,j+1]) α + K[i,j] β
+# to the second difference K[i+1,j+1] − K[i+1,j] − K[i,j+1] + K[i,j], and the sweep
+# carries R = K[i+1,j+1] − K[i+1,j] along the inner loop i, setting
+# K[i+1,j+1] = K[i+1,j] + R, so K is rounded once per cell and A, B are never formed
+# (why: docs/design.md, Float32 accuracy). Since K[i,j+1] = K[i,j] + R_{i-1}, the
+# carry is R_i = R_{i-1} + (R_{i-1} α + w) with
+#     w = (K[i,j] + K[i+1,j]) α + K[i,j] β
+# off the dependency chain.
 
 # ---------------------------------------------------------------------------
 # PDE solver on one pair, given the cell coefficients G
 # ---------------------------------------------------------------------------
 
-@inline function _pde_coeffs(c)
-    c2 = c * c / 12
-    return 1 + c / 2 + c2, 1 - c2
+# α = A − 1, β = 1 − B.
+@inline function _pde_incr(c)
+    β = c * c / 12
+    return c / 2 + β, β
 end
 
 # Value only: two columns of the grid.
@@ -32,9 +43,11 @@ function _pde_value!(prev::AbstractVector{T}, cur::AbstractVector{T},
     @inbounds for j in 1:ny
         q = ((j - 1) >> λ) + 1
         cur[1] = one(T)
+        R = zero(T)
         for i in 1:nx
-            a, b = _pde_coeffs(G[((i - 1) >> λ) + 1, q] * s)
-            cur[i+1] = (cur[i] + prev[i+1]) * a - prev[i] * b
+            α, β = _pde_incr(G[((i - 1) >> λ) + 1, q] * s)
+            R += muladd(R, α, muladd(prev[i] + prev[i+1], α, prev[i] * β))
+            cur[i+1] = prev[i+1] + R
         end
         prev, cur = cur, prev
     end
@@ -56,38 +69,55 @@ function _pde_grid!(K::AbstractMatrix{T}, G::AbstractMatrix, λ::Int) where {T}
         for j in 1:ny+1; K[1, j] = one(T); end
         for j in 1:ny
             q = ((j - 1) >> λ) + 1
+            R = zero(T)
             for i in 1:nx
-                a, b = _pde_coeffs(G[((i - 1) >> λ) + 1, q] * s)
-                K[i+1, j+1] = (K[i+1, j] + K[i, j+1]) * a - K[i, j] * b
+                α, β = _pde_incr(G[((i - 1) >> λ) + 1, q] * s)
+                R += muladd(R, α, muladd(K[i, j] + K[i+1, j], α, K[i, j] * β))
+                K[i+1, j+1] = K[i+1, j] + R
             end
         end
     end
     return K
 end
 
-# Ḡ += ∂(k̄ · k)/∂G, with K the forward grid; K̄ is scratch of the same size.
+# Ḡ += ∂(k̄ · k)/∂G, with K the forward grid; K̄ is scratch of size (nx+2) × (ny+2).
+# K̄ is gathered node by node from the nodes the recurrence feeds,
+#     K̄[p,q] = A(p-1,q) K̄[p,q+1] + A(p,q-1) K̄[p+1,q] − B(p,q) K̄[p+1,q+1],
+# with A(i,j), B(i,j) the coefficients of cell (i,j) and K̄ = 0 past the grid, in the
+# same increment form as the forward sweep: R̄ = K̄[p,q] − K̄[p,q+1] is carried along p,
+#     R̄_p = R̄_{p+1} A(p,q-1) + K̄[p,q+1] α(p-1,q) + K̄[p+1,q+1] (α(p,q-1) + β(p,q)).
 function _pde_adjoint!(Ḡ::AbstractMatrix{T}, K::AbstractMatrix{T}, K̄::AbstractMatrix{T},
                        G::AbstractMatrix, λ::Int, k̄) where {T}
-    nx = size(G, 1) << λ
-    ny = size(G, 2) << λ
+    nX, nY = size(G)
+    nx, ny = nX << λ, nY << λ
     s = one(T) / T(4)^λ
-    fill!(view(K̄, 1:nx+1, 1:ny+1), zero(T))
-    K̄[nx+1, ny+1] = k̄
-    @inbounds for j in ny:-1:1
-        q = ((j - 1) >> λ) + 1
-        for i in nx:-1:1
-            g = K̄[i+1, j+1]
-            iszero(g) && continue
-            p = ((i - 1) >> λ) + 1
-            c = G[p, q] * s
-            a, b = _pde_coeffs(c)
-            ga = g * a
-            K̄[i+1, j] += ga
-            K̄[i, j+1] += ga
-            K̄[i, j]   -= g * b
-            # ∂A/∂c = 1/2 + c/6,  ∂B/∂c = −c/6
-            c̄ = g * ((K[i+1, j] + K[i, j+1]) * (one(T) / 2 + c / 6) + K[i, j] * c / 6)
-            Ḡ[p, q] += c̄ * s
+    # c of cell (i, j); past the grid (i = nx+1 or j = ny+1) the coefficient
+    # multiplies a zero K̄, and any finite value will do
+    cellc(i, j) = @inbounds G[min((i - 1) >> λ, nX - 1) + 1, min((j - 1) >> λ, nY - 1) + 1] * s
+    @inbounds begin
+        for p in 1:nx+2; K̄[p, ny+2] = zero(T); end
+        for q in 1:ny+1; K̄[nx+2, q] = zero(T); end
+        for q in ny+1:-1:2
+            R = zero(T)
+            cg = cellc(nx + 1, q)        # cell (p, q)
+            cd = cellc(nx + 1, q - 1)    # cell (p, q-1)
+            for p in nx+1:-1:2
+                cr = cellc(p - 1, q)     # cell (p-1, q)
+                cc = cellc(p - 1, q - 1) # cell (p-1, q-1), which produced node (p, q)
+                αr, _ = _pde_incr(cr)
+                αd, _ = _pde_incr(cd)
+                _, βg = _pde_incr(cg)
+                right = K̄[p, q+1]
+                R += muladd(R, αd, muladd(right, αr, K̄[p+1, q+1] * (αd + βg)))
+                p == nx + 1 && q == ny + 1 && (R += k̄)
+                g = right + R
+                K̄[p, q] = g
+                # ∂A/∂c = 1/2 + c/6,  ∂B/∂c = −c/6
+                i, j = p - 1, q - 1
+                c̄ = g * ((K[i+1, j] + K[i, j+1]) * (one(T) / 2 + cc / 6) + K[i, j] * cc / 6)
+                Ḡ[((i - 1) >> λ) + 1, ((j - 1) >> λ) + 1] += c̄ * s
+                cg, cd = cr, cc
+            end
         end
     end
     return Ḡ
@@ -443,14 +473,17 @@ function _pde_value_lanes!(out, prev::AbstractMatrix{T}, cur::AbstractMatrix{T},
     nx, ny = nX << λ, nY << λ
     s = one(T) / T(4)^λ
     fill!(prev, one(T))
+    R = out                        # the increment carry of each lane, until the end
     @inbounds for j in 1:ny
         q = ((j - 1) >> λ) + 1
-        for l in 1:L; cur[l, 1] = one(T); end
+        for l in 1:L; cur[l, 1] = one(T); R[l] = zero(T); end
         for i in 1:nx
             p = ((i - 1) >> λ) + 1
             @simd for l in 1:L
-                a, b = _pde_coeffs(G[l, p, q] * s)
-                cur[l, i+1] = (cur[l, i] + prev[l, i+1]) * a - prev[l, i] * b
+                α, β = _pde_incr(G[l, p, q] * s)
+                r = R[l] + muladd(R[l], α, muladd(prev[l, i] + prev[l, i+1], α, prev[l, i] * β))
+                R[l] = r
+                cur[l, i+1] = prev[l, i+1] + r
             end
         end
         prev, cur = cur, prev
@@ -459,10 +492,10 @@ function _pde_value_lanes!(out, prev::AbstractMatrix{T}, cur::AbstractMatrix{T},
     return out
 end
 
-# Ḡ for one pair with output cotangent w.
+# Ḡ for one pair with output cotangent w; K is (nx+1) × (ny+1), K̄ one larger.
 function _pair_cell_cotangent!(Ḡ, K, K̄, G, λ::Int, w)
     gx, gy = (size(G, 1) << λ) + 1, (size(G, 2) << λ) + 1
-    Kv = view(K, 1:gx, 1:gy); K̄v = view(K̄, 1:gx, 1:gy)
+    Kv = view(K, 1:gx, 1:gy); K̄v = view(K̄, 1:gx+1, 1:gy+1)
     _pde_grid!(Kv, G, λ)
     fill!(Ḡ, zero(eltype(Ḡ)))
     _pde_adjoint!(Ḡ, Kv, K̄v, G, λ, w)
@@ -484,7 +517,7 @@ function _gram_vjp(X, Y, wpairs, λ::Int, κ::StaticKernel, threaded::Bool, symm
             local Ȳ = symmetric ? X̄ : zeros(T, size(Y))
             local Ḡ = Matrix{T}(undef, nX, nY)
             local K = Matrix{T}(undef, gx, gy)
-            local K̄ = Matrix{T}(undef, gx, gy)
+            local K̄ = Matrix{T}(undef, gx + 1, gy + 1)
             for t in r
                 a, b, w = wpairs[t]
                 xa = view(X, :, :, a); yb = view(Y, :, :, b)
@@ -506,7 +539,7 @@ function _sig_kernel_vjp(x, y, λ::Int, κ::StaticKernel, k̄)
     G = _cells(x, y, κ)
     gx, gy = (size(G, 1) << λ) + 1, (size(G, 2) << λ) + 1
     Ḡ = _pair_cell_cotangent!(similar(G, T), Matrix{T}(undef, gx, gy),
-                              Matrix{T}(undef, gx, gy), G, λ, k̄)
+                              Matrix{T}(undef, gx + 1, gy + 1), G, λ, k̄)
     x̄ = zeros(T, size(x)); ȳ = zeros(T, size(y))
     _cells_adjoint!(x̄, ȳ, Ḡ, x, y, κ)
     return x̄, ȳ

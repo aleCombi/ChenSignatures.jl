@@ -9,7 +9,10 @@
 # Grid of one pair: K(r, c), r = 0..n, c = 0..m (n, m increments of x, y after the
 # dyadic refinement, which splits each increment into 2^λ equal pieces),
 #   K(r, c) = (K(r, c-1) + K(r-1, c)) A − K(r-1, c-1) B,   r, c ≥ 1,  K = 1 on the boundary,
-#   A = 1 + κ/2 + κ²/12,  B = 1 − κ²/12,  κ(r, c) = ⟨Δx_r, Δy_c⟩.
+#   A = 1 + α,  B = 1 − β,  β = κ²/12,  α = κ/2 + β,  κ(r, c) = ⟨Δx_r, Δy_c⟩.
+# As on the CPU (src/kernels.jl), in increment form: each thread carries
+#   R = K(r, c) − K(r-1, c),   R += (K(r, c-1) + K(r-1, c)) α + K(r-1, c-1) β,
+# and sets K(r, c) = K(r-1, c) + R, so K is rounded once per cell.
 # One workgroup per pair, one thread per grid row (thread tid owns row r = tid - 1); the
 # anti-diagonals t = r + c are swept in order, the three live ones kept in shared memory.
 # The rows are the shorter path, so n + 1 must fit in one workgroup (≤ 1024 threads).
@@ -17,7 +20,8 @@
 # For the gradient the forward pass stores the grid, packed diagonal by diagonal (one
 # pair's grid is exactly (n+1)(m+1) values, consecutive threads write consecutive
 # addresses). The adjoint kernel sweeps the diagonals backwards: K̄(r, c) is gathered
-# from the successors (r, c+1), (r+1, c), (r+1, c+1), then
+# from the successors (r, c+1), (r+1, c), (r+1, c+1), in the same increment form, with
+# R̄ = K̄(r, c) − K̄(r+1, c) carried along the row, then
 #   κ̄ = K̄ (∂A/∂κ (K(r,c-1) + K(r-1,c)) − ∂B/∂κ K(r-1,c-1)),
 # x̄_r += κ̄ Δy_c in registers and ȳ_c += κ̄ Δx_r in shared memory (on one diagonal
 # every thread has its own c, so there are no write conflicts).
@@ -41,8 +45,12 @@ const KA = KernelAbstractions
     sum(ntuple(k -> @inbounds(xr[k] * dY[c, k, b]), Val(D)))
 
 @inline _slot(t) = mod(t, 3) + 1
-@inline _coefA(κ) = 1 + κ / 2 + κ * κ / 12
-@inline _coefB(κ) = 1 - κ * κ / 12
+@inline _slot2(t) = mod(t, 2) + 1
+# (α, β) = (A − 1, 1 − B)
+@inline function _incr(κ)
+    β = κ * κ / 12
+    return κ / 2 + β, β
+end
 
 # Packed grid: diagonal t holds the cells r = rlo(t)..min(n, t), starting at off[t+1].
 @inline _rlo(t, m) = max(0, t - m)
@@ -67,10 +75,12 @@ const KA = KernelAbstractions
     S = @localmem T (W, 3)
     xr = @private T (D,)
     ib = @private Int (2,)                  # pair column b, grid offset of the pair
+    R = @private T (1,)                     # K(r, c) − K(r-1, c)
     r = tid - 1
     a = _pair_a(p, Bx)
     @inbounds ib[1] = _pair_b(p, Bx)
     @inbounds ib[2] = _pair_base(p, n, m)
+    @inbounds R[1] = zero(T)
     for k in 1:D
         @inbounds xr[k] = (1 <= r <= n) ? dX[r, k, a] : zero(T)
     end
@@ -91,11 +101,12 @@ const KA = KernelAbstractions
         c = t - r
         val = one(T)
         if 1 <= r <= n && 1 <= c <= m
-            κ = _dot_row(xr, dY, c, @inbounds(ib[1]), Val(D))
+            α, β = _incr(_dot_row(xr, dY, c, @inbounds(ib[1]), Val(D)))
             @inbounds left = S[tid, _slot(t - 1)]        # K(r, c-1)
             @inbounds up = S[tid - 1, _slot(t - 1)]      # K(r-1, c)
             @inbounds dg = S[tid - 1, _slot(t - 2)]      # K(r-1, c-1)
-            val = (left + up) * _coefA(κ) - dg * _coefB(κ)
+            @inbounds R[1] += muladd(left + up, α, dg * β)
+            val = up + @inbounds(R[1])
         end
         @inbounds S[tid, _slot(t)] = val
         if STORE && _valid(r, t, n, m)
@@ -119,8 +130,10 @@ end
     xr1 = @private T (D,)
     xb = @private T (D,)
     ib = @private Int (3,)                  # pair row a, column b, grid offset of the pair
+    R = @private T (1,)                     # K̄(r, c) − K̄(r+1, c)
     r = tid - 1
     a = _pair_a(p, Bx)
+    @inbounds R[1] = zero(T)
     @inbounds ib[1] = a
     @inbounds ib[2] = _pair_b(p, Bx)
     @inbounds ib[3] = _pair_base(p, n, m)
@@ -142,18 +155,23 @@ end
         g = zero(T)
         if 1 <= r <= n && 1 <= c <= m
             b = @inbounds ib[2]
+            E = zero(T)
+            down = zero(T)                                  # K̄(r+1, c)
             if r == n && c == m
-                g += @inbounds Kbar[ib[1], b]
+                E += @inbounds Kbar[ib[1], b]
             end
             if c + 1 <= m
-                g += _coefA(_dot_row(xr, dY, c + 1, b, Val(D))) * @inbounds(S[tid, _slot(t + 1)])
+                E += first(_incr(_dot_row(xr, dY, c + 1, b, Val(D)))) * @inbounds(S[tid, _slot(t + 1)])
             end
             if r + 1 <= n
-                g += _coefA(_dot_row(xr1, dY, c, b, Val(D))) * @inbounds(S[tid + 1, _slot(t + 1)])
+                down = @inbounds S[tid + 1, _slot(t + 1)]
+                E += first(_incr(_dot_row(xr1, dY, c, b, Val(D)))) * down
                 if c + 1 <= m
-                    g -= _coefB(_dot_row(xr1, dY, c + 1, b, Val(D))) * @inbounds(S[tid + 1, _slot(t + 2)])
+                    E += last(_incr(_dot_row(xr1, dY, c + 1, b, Val(D)))) * @inbounds(S[tid + 1, _slot(t + 2)])
                 end
             end
+            @inbounds R[1] += E
+            g = down + @inbounds(R[1])
             κ = _dot_row(xr, dY, c, b, Val(D))
             base = @inbounds ib[3]
             @inbounds left = Kd[base + _gidx(off, r, t - 1, m)]       # K(r, c-1)
@@ -190,9 +208,9 @@ end
 # values in registers ("kc": a0 = κ(x_p, y_q), a1 = κ(x_{p+1}, y_q), b0, b1 the same at
 # y_{q+1}) and evaluates two new ones when q changes.
 #
-# The adjoint scatters instead of gathering: each cell stores A·K̄ and B·K̄ in shared
-# memory, so K̄(r, c) = SA(r, c+1) + SA(r+1, c) − SB(r+1, c+1) needs no coefficients of
-# the neighbouring cells. A cell's point cotangents go to its two corner points on each
+# The adjoint scatters instead of gathering: each cell stores K̄, α·K̄ and β·K̄ in shared
+# memory, so the increment E = SA(r, c+1) + SA(r+1, c) + SB(r+1, c+1) of
+# R̄ = K̄(r, c) − K̄(r+1, c) needs no coefficients of the neighbouring cells. A cell's point cotangents go to its two corner points on each
 # side: x_p, x_{p+1} in registers, y_q, y_{q+1} in shared memory indexed by the refined
 # column (distinct across one diagonal), summed into points on the host.
 # ---------------------------------------------------------------------------
@@ -217,11 +235,13 @@ end
     xp1 = @private T (D,)
     kc = @private T (4,)
     ib = @private Int (3,)                  # pair column b, grid offset, current column q
+    R = @private T (1,)                     # K(r, c) − K(r-1, c)
     r = tid - 1
     a = _pair_a(p, Bx)
     @inbounds ib[1] = _pair_b(p, Bx)
     @inbounds ib[2] = _pair_base(p, n, m)
     @inbounds ib[3] = 1
+    @inbounds R[1] = zero(T)
     if 1 <= r <= n
         po = ((r - 1) >> λ) + 1
         for k in 1:D
@@ -255,11 +275,12 @@ end
                 _rbf_col!(kc, 3, xp, xp1, Y, q + 1, @inbounds(ib[1]), γ, Val(D))
                 @inbounds ib[3] = q
             end
-            κ = _rbf_cell(kc, sc)
+            α, β = _incr(_rbf_cell(kc, sc))
             @inbounds left = S[tid, _slot(t - 1)]
             @inbounds up = S[tid - 1, _slot(t - 1)]
             @inbounds dg = S[tid - 1, _slot(t - 2)]
-            val = (left + up) * _coefA(κ) - dg * _coefB(κ)
+            @inbounds R[1] += muladd(left + up, α, dg * β)
+            val = up + @inbounds(R[1])
         end
         @inbounds S[tid, _slot(t)] = val
         if STORE && _valid(r, t, n, m)
@@ -279,8 +300,9 @@ end
                                 ::Val{W}, ::Val{MW}, ::Val{D}) where {T, W, MW, D}
     tid = @index(Local, Linear)
     p = @index(Group, Linear)
-    SA = @localmem T (W, 3)
-    SB = @localmem T (W, 3)
+    S = @localmem T (W, 2)                  # K̄, by _slot2
+    SA = @localmem T (W, 2)                 # α K̄, by _slot2
+    SB = @localmem T (W, 3)                 # β K̄
     Y0 = @localmem T (MW, D)
     Y1 = @localmem T (MW, D)
     xp = @private T (D,)
@@ -289,8 +311,10 @@ end
     xb1 = @private T (D,)
     kc = @private T (4,)
     ib = @private Int (4,)                  # pair row a, column b, grid offset, column q
+    R = @private T (1,)                     # K̄(r, c) − K̄(r+1, c)
     r = tid - 1
     a = _pair_a(p, Bx)
+    @inbounds R[1] = zero(T)
     @inbounds ib[1] = a
     @inbounds ib[2] = _pair_b(p, Bx)
     @inbounds ib[3] = _pair_base(p, n, m)
@@ -308,8 +332,11 @@ end
         _rbf_col!(kc, 1, xp, xp1, Y, Mq, @inbounds(ib[2]), γ, Val(D))
         _rbf_col!(kc, 3, xp, xp1, Y, Mq + 1, @inbounds(ib[2]), γ, Val(D))
     end
-    for s in 1:3
+    for s in 1:2
+        @inbounds S[tid, s] = zero(T)
         @inbounds SA[tid, s] = zero(T)
+    end
+    for s in 1:3
         @inbounds SB[tid, s] = zero(T)
     end
     for c in tid:W:MW, k in 1:D
@@ -331,14 +358,19 @@ end
                 _rbf_col!(kc, 1, xp, xp1, Y, q, b, γ, Val(D))
                 @inbounds ib[4] = q
             end
+            E = zero(T)
+            down = zero(T)                                       # K̄(r+1, c)
             if r == n && c == m
-                g += @inbounds Kbar[ib[1], b]
+                E += @inbounds Kbar[ib[1], b]
             end
-            g += @inbounds SA[tid, _slot(t + 1)]                  # (r, c+1)
+            E += @inbounds SA[tid, _slot2(t + 1)]                # (r, c+1)
             if r + 1 <= n
-                g += @inbounds SA[tid + 1, _slot(t + 1)]          # (r+1, c)
-                g -= @inbounds SB[tid + 1, _slot(t + 2)]          # (r+1, c+1)
+                down = @inbounds S[tid + 1, _slot2(t + 1)]
+                E += @inbounds SA[tid + 1, _slot2(t + 1)]        # (r+1, c)
+                E += @inbounds SB[tid + 1, _slot(t + 2)]         # (r+1, c+1)
             end
+            @inbounds R[1] += E
+            g = down + @inbounds(R[1])
             κ = _rbf_cell(kc, sc)
             base = @inbounds ib[3]
             @inbounds left = Kd[base + _gidx(off, r, t - 1, m)]
@@ -361,8 +393,10 @@ end
                 @inbounds Y1[c, k] += w2 * u2 + w3 * u3
             end
         end
-        @inbounds SA[tid, _slot(t)] = g * _coefA(κ)
-        @inbounds SB[tid, _slot(t)] = g * _coefB(κ)
+        α, β = _incr(κ)
+        @inbounds S[tid, _slot2(t)] = g
+        @inbounds SA[tid, _slot2(t)] = g * α
+        @inbounds SB[tid, _slot(t)] = g * β
         @synchronize
     end
     r = tid - 1
@@ -493,7 +527,7 @@ function _gram_pts_adjoint(K̄, Kd, off, X::AbstractArray{T,3}, Y::AbstractArray
     My, _, By = size(Y)
     n, m = (Nx - 1) << λ, (My - 1) << λ
     W, MW = _rows_wg(n), _cols_sh(m)
-    shmem = (6W + 2 * MW * D) * sizeof(T)
+    shmem = (7W + 2 * MW * D) * sizeof(T)
     shmem <= _MAX_SHMEM || throw(ArgumentError(
         "sig_gram gradient on GPU (RBF): $m increments × dimension $D need $shmem bytes of shared memory, more than $(_MAX_SHMEM)"))
     Xbar = KA.allocate(backend, T, n, D, Bx * By, 2)

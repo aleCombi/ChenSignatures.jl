@@ -44,6 +44,21 @@ using Test
         @test sig_gram(X, 4; threaded=thr) ≈ sig_gram(X, X, 4)
     end
 
+    # The rounding of the PDE recurrence used to cost Float32 about 1e-3 here
+    # (increments small against K, refined cells sharing one coefficient).
+    @testset "Float32 stays close to Float64 (λ=2)" begin
+        relerr(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
+        bw(n, b...) = Float32.(cumsum(randn(n, 3, b...) ./ sqrt(n); dims=1))
+        x, y = bw(100), bw(100)
+        x64, y64 = Float64.(x), Float64.(y)
+        @test relerr(sig_kernel(x, y; dyadic_order=2), sig_kernel(x64, y64; dyadic_order=2)) < 1e-5
+        g32 = Zygote.gradient((a, b) -> sig_kernel(a, b; dyadic_order=2), x, y)
+        g64 = Zygote.gradient((a, b) -> sig_kernel(a, b; dyadic_order=2), x64, y64)
+        @test relerr(vcat(g32...), vcat(g64...)) < 1e-5
+        X, Y = bw(100, 4), bw(100, 3)
+        @test relerr(sig_gram(X, Y; dyadic_order=2), sig_gram(Float64.(X), Float64.(Y); dyadic_order=2)) < 1e-5
+    end
+
     @testset "PDE kernel gradient matches ForwardDiff (λ=$λ)" for λ in (0, 2)
         x, y = walk(8, 3), walk(5, 3)
         gx, gy = Zygote.gradient((a, b) -> sig_kernel(a, b; dyadic_order=λ), x, y)

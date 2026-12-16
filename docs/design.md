@@ -76,6 +76,38 @@ and any rules it adds to [metadoc.md](metadoc.md).
   Reactant can differentiate was several times slower. What would change
   it: Reactant supporting custom adjoints for kernels.
 
+- **Float32 accuracy comes from the order of operations, not from wider
+  accumulators.** The PDE kernel, on the CPU and the GPU, runs its
+  recurrence and its adjoint in increment form. Each cell adds a small
+  increment to a carried difference of two neighbouring grid values, so a
+  grid value is rounded once per cell, and the coefficients A, B are never
+  rounded near 1. Rounding them there loses most of the digits of a small
+  cell coefficient, and the same error repeats over the 4^λ refined cells
+  that share it. Every rounding error in the grid carries over to the
+  result with weight about 1, so this rounding sets the Float32 error. The
+  signature adjoint sums each level's contribution to an increment's
+  cotangent on its own before adding them up, instead of keeping one running
+  sum over up to D^(M-1) terms per level.
+  Measured 2026-12-16 against Float64 on the same rounded inputs (Brownian
+  paths, d = 3), before and after: the CPU kernel from 3e-6 (N = 64) and
+  1.5e-3 (N = 1000) to 2e-7 and 1e-6, and with dyadic order 2 from 8e-4 to
+  4e-7; the GPU Gram from 3.5e-6 to 1.4e-7, and with refinement from 1e-4
+  to 1e-6; kernel gradients alike. pySigLib reaches the same on the same
+  inputs. The `sig` gradient at N = 200, d = 3, m = 6 went from 2.5e-6 to
+  8e-7 (pySigLib 7e-7). The CPU kernel also got about twice as fast, since
+  the carried form has a shorter dependency chain per cell.
+  Rejected: accumulating in Float64. It was not the cause. Rebuilding the
+  signature by reversibility costs nothing over storing every state, a
+  Float64 sum of the cotangent gains nothing over the per-level sums, and
+  the PDE error came from the recurrence's own rounding, which only running
+  the whole sweep in Float64 would remove, at Float64 speed. Also rejected:
+  a carry with one fused multiply-add on its dependency chain, about 20%
+  faster on one pair, 2.5 times less accurate with refinement, because it
+  rounds A near 1 again. What is left: the cotangent stored in Float32 over
+  long paths, about 1e-6 to 3e-6 at N = 1000 to 10000, which pySigLib shares.
+  What would change it: a use that needs more than that from Float32, which
+  would take compensated sums at some cost in speed.
+
 - **The GPU tests run on JLArrays** (KernelAbstractions' CPU backend), so
   CI covers the GPU code without a GPU. JLArrays checks bounds that
   `@inbounds` hides on a real GPU, which has already caught an

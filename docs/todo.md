@@ -34,13 +34,6 @@ for its entry may have a plan in docs/plans/<item>.md. -->
 <!-- Each: the question, and what it blocks. When it is answered, the
 answer goes to design.md and the entry is deleted. -->
 
-- **Why are our Float32 results less accurate than they could be?** The
-  GPU Gram's relative error is about 5e-6, where another GPU implementation
-  reaches about 2e-7 on the same inputs (2026-11-22). On the CPU, our
-  Float32 `sig` gradient (N=200, d=3, m=6) is off by 1.9e-6 against
-  pySigLib's 4.0e-7 (2026-12-15). Accumulating in higher precision is the
-  first suspect. Blocks recommending Float32.
-
 ## Later
 
 <!-- Work with a decision behind it and no slot yet, in no order. -->
