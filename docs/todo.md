@@ -55,11 +55,6 @@ answer goes to design.md and the entry is deleted. -->
 - **Faster linear-kernel GPU backward.** The RBF backward scatters its
   adjoint contributions in shared memory instead of recomputing
   neighbouring coefficients; the same trick may speed up the linear one.
-- **Faster gradients for `logsig`.** pySigLib's gradients are 1.4-1.8x
-  faster than ours on the comparison suite (N=1000, d=5, m=4, batch 32, 1
-  thread), and up to 2.6x on small problems at 4 threads, where threading
-  overhead likely dominates (2026-12-15, `benchmark/suites/comparison.toml`).
-  Forward passes lead or tie, except `logsig` at d=2 (2.8x).
 - **`sig` at m=6.** pySigLib is 1.4x faster forward and 1.25x on the
   gradient (N=1000, d=5, batch 32, 1 thread, laptop, 2026-12-16); every
   other `sig` case of the comparison suite leads, by 1.05-4.4x forward and
