@@ -37,13 +37,9 @@ function kernel_task(req, T)
     load(name) = T.(to_julia(npzread(req["inputs"][name])))
     kw = (dyadic_order = p["dyadic_order"], static_kernel = static_kernel(p))
     if op == "sig_kernel"
-        # One pair at a time: the API computes a single kernel. eachslice, whose
-        # adjoint fills one array, rather than a[:, :, i], whose adjoint builds
-        # a full-size array per pair.
-        x, y = load("x"), load("y")
-        pairs(a, b) = map((u, v) -> sig_kernel(u, v; kw...), eachslice(a; dims=3), eachslice(b; dims=3))
-        mode == "forward" && return (() -> pairs(x, y)), identity
-        loss, a0, b0 = pairs, x, y
+        x, y = load("x"), load("y")              # batches of pairs
+        mode == "forward" && return (() -> sig_kernel(x, y; kw...)), identity
+        loss, a0, b0 = ((a, b) -> sig_kernel(a, b; kw...)), x, y
     else
         X, Y = load("X"), load("Y")
         mode == "forward" && return (() -> sig_gram(X, Y; kw...)), identity
