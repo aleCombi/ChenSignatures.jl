@@ -18,7 +18,7 @@
 # to the second difference K[i+1,j+1] − K[i+1,j] − K[i,j+1] + K[i,j], and the sweep
 # carries R = K[i+1,j+1] − K[i+1,j] along the inner loop i, setting
 # K[i+1,j+1] = K[i+1,j] + R, so K is rounded once per cell and A, B are never formed
-# (why: docs/design.md, Float32 accuracy). Since K[i,j+1] = K[i,j] + R_{i-1}, the
+# (why: docs/src/algorithm.md, Float32). Since K[i,j+1] = K[i,j] + R_{i-1}, the
 # carry is R_i = R_{i-1} + (R_{i-1} α + w) with
 #     w = (K[i,j] + K[i+1,j]) α + K[i,j] β
 # off the dependency chain.
@@ -90,6 +90,7 @@ function _pde_adjoint!(Ḡ::AbstractMatrix{T}, K::AbstractMatrix{T}, K̄::Abstra
                        G::AbstractMatrix, λ::Int, k̄) where {T}
     nX, nY = size(G)
     nx, ny = nX << λ, nY << λ
+    nX == 0 && return Ḡ             # a one-point x path: no cells, k is constant
     s = one(T) / T(4)^λ
     # c of cell (i, j); past the grid (i = nx+1 or j = ny+1) the coefficient
     # multiplies a zero K̄, and any finite value will do
@@ -331,7 +332,7 @@ paths stored as `N × d × B` and `M × d × B` arrays (`N`, `M` may differ, `B`
 Keywords as in the two-path method above. The PDE kernels of several pairs are solved
 together in SIMD lanes, which is several times faster than a loop over pairs; pairs
 are spread over threads. For the kernel of every `X` path with every `Y` path, see
-[`sig_gram`](@ref).
+[`sig_gram`](@ref). CPU arrays only: unlike `sig_gram`, it has no GPU method yet.
 
 Differentiable (ChainRules) in `X` and `Y`.
 
@@ -354,6 +355,7 @@ function sig_kernel(X::AbstractArray{<:Any,3}, Y::AbstractArray{<:Any,3}, m::Int
                     threaded::Bool=true)
     _check_kernel_args(size(X, 2), size(Y, 2), 0)
     _check_batch_pairs(size(X, 3), size(Y, 3))
+    size(X, 3) == 0 && return float(promote_type(eltype(X), eltype(Y)))[]
     SX = sig(X, m; threaded=threaded); SY = sig(Y, m; threaded=threaded)
     return 1 .+ vec(sum(SX .* SY; dims=1))
 end

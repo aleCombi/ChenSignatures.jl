@@ -208,10 +208,27 @@ all its pairs are one matrix product. The one-batch form computes only ``a \le b
 **Batches of pairs.** [`sig_kernel`](@ref) on two batches solves its pairs the same
 way, up to 16 per group, each lane its own pair. A grid column is swept along the
 shorter path, so it stays in the L1 cache. The cell coefficients are computed inside
-the sweep of the column's first refinement, and the recurrence is written as
-``K_{i+1,j+1} = K_{i+1,j} A + (K_{i,j+1} A - K_{i,j} B)``, so the serial chain carries
-one fused multiply-add per cell. The gradient keeps each group's grid and runs the
-adjoint below lane by lane in the same way.
+the sweep of the column's first refinement. The gradient keeps each group's grid and
+runs the adjoint below lane by lane in the same way.
+
+**Float32.** All these solvers, on the CPU and the GPU, run the scheme in increment
+form. With ``A = 1 + \alpha`` and ``B = 1 - \beta``, the sweep carries the difference
+``R = K_{i+1,j+1} - K_{i+1,j}`` along the row,
+```math
+R \leftarrow R + (K_{i,j+1} + K_{i+1,j}) \, \alpha + K_{i,j} \, \beta, \qquad
+K_{i+1,j+1} = K_{i+1,j} + R,
+```
+so each grid value is rounded once per cell and ``A``, ``B`` are never rounded near 1,
+which would lose most of the digits of a small ``c``, an error then repeated over the
+``4^\lambda`` sub-cells that share it. The adjoint carries the corresponding difference
+of cotangents. Accumulating in Float64 would not help: the error comes from the
+recurrence's own rounding. Measured against Float64 on the same rounded inputs
+(Brownian paths, ``d = 3``, 2026-12-16), the Float32 kernel is off by about
+``2 \times 10^{-7}`` at ``N = 64`` and ``10^{-6}`` at ``N = 1000``, ``4 \times 10^{-7}``
+with ``\lambda = 2``, the same as pySigLib; gradients alike. The signature's reverse
+pass likewise sums each level's contribution to an increment's cotangent on its own
+before adding them up: the `sig` gradient at ``N = 200``, ``d = 3``, ``m = 6`` is off by
+``8 \times 10^{-7}`` (pySigLib ``7 \times 10^{-7}``).
 
 **Gradient.** The adjoint runs the recurrence backwards over the stored grid: each cell
 sends ``\bar K_{i+1,j+1}`` times the coefficients to its three predecessors, and

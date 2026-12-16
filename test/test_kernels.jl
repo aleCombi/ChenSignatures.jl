@@ -31,6 +31,12 @@ using Test
         @test_throws ArgumentError sig_kernel(randn(3, 2), randn(3, 3))
         @test_throws ArgumentError sig_kernel(randn(3, 2), randn(3, 2); dyadic_order=-1)
         @test_throws ArgumentError sig_gram(randn(3, 2, 2), randn(3, 3, 2))
+        # a one-point path has no cells; the adjoint must not read past them
+        for x in (zeros(1, 2), randn(1, 2)), λ in (0, 1)
+            gx, gy = Zygote.gradient((a, b) -> sig_kernel(a, b; dyadic_order=λ), x, randn(4, 2))
+            @test iszero(gx) && iszero(gy)
+        end
+        @test iszero(Zygote.gradient(A -> sum(sig_gram(A, randn(4, 2, 2))), randn(1, 2, 3))[1])
     end
 
     @testset "Gram matrices equal pairwise kernels (threaded=$thr)" for thr in (true, false)
@@ -163,6 +169,9 @@ using Test
         @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 5), 3)
         @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 3, 4))
         @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 4); dyadic_order=-1)
+        # an empty batch gives an empty result, with or without a truncation level
+        @test sig_kernel(zeros(3, 2, 0), zeros(4, 2, 0)) == Float64[]
+        @test sig_kernel(zeros(3, 2, 0), zeros(4, 2, 0), 2) == Float64[]
     end
 
     @testset "batched kernel gradients match ForwardDiff (threaded=$thr)" for thr in (true, false)
@@ -180,6 +189,14 @@ using Test
         @test Zygote.gradient(ft, X)[1] ≈ ForwardDiff.gradient(ft, X) rtol=1e-10
         _, back = Zygote.pullback(A -> sig_kernel(A, Y; threaded=thr), X)
         @test iszero(back(zeros(4))[1])
+        # grids past the memory budget fall back to one pair at a time
+        X, Y, w = walk(7, 2, 9), walk(5, 2, 9), randn(9)
+        for λ in (0, 1), κ in (LinearKernel(), RBFKernel(0.5))
+            lanes = ChenSignatures._batch_kernel_vjp(X, Y, w, λ, κ, thr)
+            pairs = ChenSignatures._batch_kernel_vjp(X, Y, w, λ, κ, thr; budget=0)
+            @test lanes[1] ≈ pairs[1] rtol=1e-12
+            @test lanes[2] ≈ pairs[2] rtol=1e-12
+        end
     end
 
     @testset "kernel ridge on a Gram matrix" begin

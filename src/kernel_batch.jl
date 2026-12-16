@@ -10,7 +10,7 @@
 # carries R = K[i+1, j+1] − K[i+1, j] along i,
 #     R ← R + (K[i, j+1] + K[i+1, j]) α + K[i, j] β,   K[i+1, j+1] = K[i+1, j] + R,
 # with A = 1 + α, B = 1 − β, so K is rounded once per cell and A, B are never formed
-# (why: docs/design.md, Float32 accuracy). The increment reads K[i, j+1], the value
+# (why: docs/src/algorithm.md, Float32). The increment reads K[i, j+1], the value
 # just computed: written with R instead, it has a part free of the carry, which LLVM
 # vectorizes across iterations with lane shuffles, about twice as slow.
 
@@ -448,9 +448,10 @@ function _scatter_lanes!(X̄, S̄, b0::Int, n::Int, ::StaticKernel)
     return X̄
 end
 
-function _batch_kernel_vjp(X, Y, w, λ::Int, κ::StaticKernel, threaded::Bool)
+function _batch_kernel_vjp(X, Y, w, λ::Int, κ::StaticKernel, threaded::Bool;
+                           budget::Int=_LANE_GRID_BYTES)
     if size(X, 1) > size(Y, 1)
-        Ȳ, X̄ = _batch_kernel_vjp(Y, X, w, λ, κ, threaded)
+        Ȳ, X̄ = _batch_kernel_vjp(Y, X, w, λ, κ, threaded; budget)
         return X̄, Ȳ
     end
     T = float(promote_type(eltype(X), eltype(Y)))
@@ -460,9 +461,12 @@ function _batch_kernel_vjp(X, Y, w, λ::Int, κ::StaticKernel, threaded::Bool)
     L = _kernel_lanes(B, threaded)
     # each lane keeps its grid: fewer lanes where the grids are large
     cells = (((size(X, 1) - 1) << λ) + 1) * (((size(Y, 1) - 1) << λ) + 1)
-    while L > 4 && L * cells * sizeof(T) > _LANE_GRID_BYTES
+    while L > 4 && L * cells * sizeof(T) > budget
         L ÷= 2
     end
+    # past the budget even at 4 lanes: one pair at a time, one grid per task as in sig_gram
+    L * cells * sizeof(T) > budget &&
+        return _gram_vjp(X, Y, [(b, b, w[b]) for b in 1:B], λ, κ, threaded, false)
     _batch_kernel_vjp!(X̄, Ȳ, X, Y, w, λ, κ, threaded, Val(L))
     return X̄, Ȳ
 end

@@ -141,7 +141,7 @@ end
 # at level i, which do not overlap.
 #
 # z̄ gets its own accumulator per call, added to `zbar` at the end, rather than one
-# running sum over every chain and level of the step (docs/design.md, Float32 accuracy).
+# running sum over every chain and level of the step (docs/src/algorithm.md, Float32).
 #
 # Two loop shapes, picked at compile time from D (measured per step):
 # - small D: one fused row loop is fastest (D = 4: 3.7 vs 5.2 μs, D = 8: 14 vs 18);
