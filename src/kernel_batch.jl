@@ -10,6 +10,9 @@
 #     K[i+1, j+1] = K[i+1, j] A + (K[i, j+1] A − K[i, j] B)
 # so that the serial chain along i carries a single fused multiply-add.
 
+# Most bytes of forward grids one gradient task keeps (256 MiB), lanes permitting.
+const _LANE_GRID_BYTES = 1 << 28
+
 # Lanes per group: wide enough to hide the latency of the chain, narrower when
 # that leaves threads idle or lanes empty.
 function _kernel_lanes(B::Int, threaded::Bool)
@@ -165,7 +168,7 @@ function _lane_workspace(::Type{T}, ::Val{L}, X, Y, λ::Int, κ::StaticKernel,
             x̄s = grid ? Matrix{V}(undef, D, nsx) : Matrix{V}(undef, 0, 0),
             ȳs = grid ? Matrix{V}(undef, D, nsy) : Matrix{V}(undef, 0, 0),
             Gb = grid ? Vector{V}(undef, nX) : V[],
-            P̄c = P(N), P̄n = P(N))
+            P̄c = grid ? P(N) : V[], P̄n = grid ? P(N) : V[])
 end
 
 # ---------------------------------------------------------------------------
@@ -401,6 +404,11 @@ function _batch_kernel_vjp(X, Y, w, λ::Int, κ::StaticKernel, threaded::Bool)
     B = size(X, 3)
     B == 0 && return X̄, Ȳ
     L = _kernel_lanes(B, threaded)
+    # each lane keeps its grid: fewer lanes where the grids are large
+    cells = (((size(X, 1) - 1) << λ) + 1) * (((size(Y, 1) - 1) << λ) + 1)
+    while L > 4 && L * cells * sizeof(T) > _LANE_GRID_BYTES
+        L ÷= 2
+    end
     _batch_kernel_vjp!(X̄, Ȳ, X, Y, w, λ, κ, threaded, Val(L))
     return X̄, Ȳ
 end

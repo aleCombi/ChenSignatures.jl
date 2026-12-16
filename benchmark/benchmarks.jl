@@ -52,7 +52,10 @@ function benchmark(c)
     kw = (dyadic_order = p["dyadic_order"], static_kernel = kernel(p))
     if c.op == "sig_kernel"
         X = brownian(rng, T, p["N"], p["d"], p["batch"]); Y = brownian(rng, T, p["M"], p["d"], p["batch"])
-        f = (a, b) -> sum(map((u, v) -> sig_kernel(u, v; kw...), eachslice(a; dims=3), eachslice(b; dims=3)))
+        # a revision without the batched method loops over pairs
+        f = hasmethod(sig_kernel, Tuple{Array{T,3},Array{T,3}}) ?
+            ((a, b) -> sum(sig_kernel(a, b; kw...))) :
+            ((a, b) -> sum(map((u, v) -> sig_kernel(u, v; kw...), eachslice(a; dims=3), eachslice(b; dims=3))))
     else
         X = brownian(rng, T, p["N"], p["d"], p["B1"]); Y = brownian(rng, T, p["N"], p["d"], p["B2"])
         f = (a, b) -> sum(sig_gram(a, b; kw...))
