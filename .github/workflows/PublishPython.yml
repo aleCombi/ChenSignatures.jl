@@ -34,16 +34,15 @@ jobs:
             using Pkg
             version = "${{ steps.version.outputs.version }}"
             
-            # Try to resolve the package
-            Pkg.Registry.update()
-            
+            # Refresh the registry on every attempt: a copy fetched once never sees the new version
             for i in 1:90
               try
+                Pkg.Registry.update()
                 Pkg.add(name="ChenSignatures", version=version)
                 println("✅ ChenSignatures@$version is available")
                 exit(0)
               catch e
-                if i == 20
+                if i == 90
                   println("❌ ChenSignatures@$version not in General registry after 45 minutes")
                   exit(1)
                 end
