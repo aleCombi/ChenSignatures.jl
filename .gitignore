@@ -186,3 +186,5 @@ datasets/
 # Claude AI files
 .claude/
 claude.md
+# The harness itself is locked: the publish job runs it with write access.
+!benchmark/harness/uv.lock

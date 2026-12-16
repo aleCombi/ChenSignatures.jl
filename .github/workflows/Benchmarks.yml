@@ -1,6 +1,7 @@
 name: Benchmarks
 
-# The comparison suite against the latest release of every library, on CPU.
+# The comparison suite, on CPU: the repo's ChenSignatures.jl against the
+# latest release of every other library.
 # Ratios are measured within one job; see docs/modules/benchmark.md.
 on:
   schedule:
@@ -37,18 +38,24 @@ jobs:
 
       - uses: julia-actions/cache@v3
 
+      # No cache: this job runs third-party code, which could poison a cache
+      # the publish job would restore.
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - name: Julia adapter
         working-directory: benchmark/harness/adapters/julia
         run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
 
       # No lock files: every run installs the latest release of each library.
+      # A library that fails to install is not fatal: its adapter fails to
+      # start, and the run records it as an error.
       - name: Python adapters
         working-directory: benchmark/harness
         run: |
           for a in adapters/python/*/; do
-            uv sync --quiet --upgrade --project "$a"
+            uv sync --quiet --upgrade --project "$a" || echo "::error::$a failed to install"
           done
 
       # Each adapter runs in a `systemd-run --user` scope with a memory cap,
@@ -64,7 +71,7 @@ jobs:
       - name: Run
         working-directory: benchmark/harness
         run: |
-          uv run sigbench run ../suites/$SUITE.toml --threads 1 \
+          uv run --locked sigbench run ../suites/$SUITE.toml --threads 1 --no-times \
             --memory-limit 6G --total-memory-limit 12G --out ../results/run
 
       # The summary and the artifact are the published form, ratios only, also
@@ -75,7 +82,7 @@ jobs:
         working-directory: benchmark/harness
         run: |
           set +e
-          uv run sigbench report ../results/run --markdown ../results/summary.md \
+          uv run --locked sigbench report ../results/run --markdown ../results/summary.md \
             --public ../results/public
           echo "ok=$([ $? -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           cat ../results/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -93,8 +100,11 @@ jobs:
           exit 1
 
   # Passing runs of the comparison suite join the history on gh-pages, and the
-  # page at /benchmarks/ is rebuilt from it. Short, as it holds the lock it
-  # shares with Documentation.yml, which also pushes to gh-pages.
+  # page at /benchmarks/ is rebuilt from it. The artifact comes from a job
+  # that ran third-party code, so only its two data files are taken, and
+  # rewritten as published rows; the token is used for the push alone. Its
+  # own concurrency group: Documentation.yml's would cancel a waiting publish
+  # on the next docs build. The two may push at once, so the push retries.
   publish:
     needs: run
     if: needs.run.outputs.ok == 'true' && (github.event.inputs.suite || 'comparison') == 'comparison'
@@ -103,31 +113,46 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: docs
+      group: benchmarks-publish
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - uses: actions/download-artifact@v7
         with:
           name: benchmark-results
-          path: benchmark/results/public
+          path: ${{ runner.temp }}/artifact
 
       - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT: ${{ runner.temp }}/artifact
         run: |
           git fetch origin gh-pages
           git worktree add ../pages gh-pages
           run_id="$(date -u +%Y-%m-%dT%H%M)"
-          mkdir -p ../pages/benchmarks/data
-          cp -r benchmark/results/public ../pages/benchmarks/data/$run_id
-          (cd benchmark/harness && uv run sigbench report ../../../pages/benchmarks/data/$run_id \
+          mkdir -p ../pages/benchmarks/data "$RUNNER_TEMP/in"
+          cp "$ARTIFACT/run.json" "$ARTIFACT/results.jsonl" "$RUNNER_TEMP/in/"
+          cd benchmark/harness
+          uv run --locked sigbench report "$RUNNER_TEMP/in" \
+            --public ../../../pages/benchmarks/data/$run_id \
             --html ../../../pages/benchmarks/index.html \
-            --history ../../../pages/benchmarks/data)
-          cd ../pages
+            --history ../../../pages/benchmarks/data
+          cd ../../../pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add benchmarks
           git commit -m "Benchmarks: run $run_id"
-          git push origin gh-pages
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3 4 5; do
+            git push "$remote" HEAD:gh-pages && exit 0
+            sleep $((attempt * 10))
+            git pull --rebase "$remote" gh-pages
+          done
+          exit 1

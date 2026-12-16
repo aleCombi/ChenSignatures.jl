@@ -1,6 +1,6 @@
 # ChenSignatures.jl
 
-**ChenSignatures.jl** is a high-performance Julia library for computing **path signatures**, **log-signatures** and **signature kernels**—core tools in Rough Path Theory, stochastic analysis, and modern machine learning.
+**ChenSignatures.jl** is a high-performance Julia library for computing **path signatures**, **log-signatures** and **signature kernels**: core tools in Rough Path Theory, stochastic analysis, and modern machine learning.
 
 ## Overview
 
@@ -15,7 +15,7 @@ This package efficiently computes:
 
 Path signatures are widely used in financial time series, Neural CDEs, stochastic analysis, and machine learning feature engineering.
 
-How it compares with pySigLib, iisignature and sigkernel, measured weekly against their latest releases: [benchmarks](https://aleCombi.github.io/ChenSignatures.jl/benchmarks/).
+How it compares with pySigLib, iisignature and sigkernel, measured weekly against their latest releases: [Benchmarks](benchmarks.md).
 
 ---
 

@@ -14,7 +14,7 @@ from .run import Runner
 RESULTS = Path(__file__).resolve().parents[2] / "results"
 
 
-def _summary(results: Path) -> str:
+def _summary(results: Path, times: bool = True) -> str:
     rows = [json.loads(line) for line in results.read_text().splitlines()]
     libraries = list(dict.fromkeys(r["library"] for r in rows))
     width = max(len(c) for c in (r["case"] for r in rows)) + 2
@@ -25,12 +25,13 @@ def _summary(results: Path) -> str:
         for lib in libraries:
             r = cells.get(lib, {})
             mark = {"ok": "", "unvalidated": " ?", "mismatch": " MISMATCH", "disputed": " DISPUTED"}.get(r.get("status"))
-            if "min_ms" in r and mark is not None:
+            if "min_ms" in r and mark is not None and times:
                 out += f"{r['min_ms']:.3f} ms{mark}".rjust(24)
             else:
                 out += r.get("status", "-").rjust(24)
         lines.append(out)
-    lines.append("\nmin over repeats; ? = nothing to check against; "
+    lines.append(("\nmin over repeats; " if times else "\n")
+                 + "? = nothing to check against; "
                  "DISPUTED = no two libraries agree")
     return "\n".join(lines)
 
@@ -62,6 +63,8 @@ def main(argv=None):
     r.add_argument("--total-memory-limit", default="14G",
                    help="memory cap on all adapters together: they stay alive side by side "
                         "for the whole run. 'none' disables it")
+    r.add_argument("--no-times", action="store_true",
+                   help="log statuses without times or memory (for public CI logs)")
     r.add_argument("--out", help="results folder (default: benchmark/results/<timestamp>)")
     rep = sub.add_parser("report", help="write the Markdown summary and HTML page of a run")
     rep.add_argument("results", help="a run's results folder")
@@ -94,13 +97,14 @@ def main(argv=None):
     runner = Runner([lib.strip() for lib in args.libraries.split(",")], out.resolve(),
                     args.threads, args.warmup, args.repeats, args.budget, args.timeout,
                     None if args.memory_limit.lower() == "none" else args.memory_limit,
-                    None if args.total_memory_limit.lower() == "none" else args.total_memory_limit)
+                    None if args.total_memory_limit.lower() == "none" else args.total_memory_limit,
+                    times=not args.no_times)
     # A cancelled job or a timeout sends SIGTERM: exit through the cleanup (the
     # adapters, the memory slice) as for Ctrl-C, instead of dying on the spot.
     signal.signal(signal.SIGTERM, _interrupt)
     results = runner.run(cases)
     print()
-    print(_summary(results))
+    print(_summary(results, times=not args.no_times))
     print(f"\nresults: {os.path.relpath(results)}")
 
 

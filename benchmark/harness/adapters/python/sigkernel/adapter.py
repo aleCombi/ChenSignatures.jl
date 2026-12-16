@@ -1,6 +1,7 @@
 """sigkernel adapter (CPU for now): the untruncated signature kernel, forward only.
 
-Its gradients are not benchmarked: they are wrong (see libraries.toml). Its ``compute_kernel`` takes a batch of path pairs; ``compute_Gram`` with
+Its gradients are not benchmarked: they are wrong (docs/modules/benchmark.md).
+Its ``compute_kernel`` takes a batch of path pairs; ``compute_Gram`` with
 ``sym=False`` the Gram matrix of two batches. ``max_batch`` is set to the whole
 batch so the timing is not split into chunks.
 """

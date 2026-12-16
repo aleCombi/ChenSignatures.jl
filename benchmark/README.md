@@ -1,7 +1,7 @@
 # Benchmarks
 
-ChenSignatures.jl against the other signature libraries — its Python wrapper
-chen-signatures, pySigLib, iisignature and sigkernel — on the same inputs,
+ChenSignatures.jl against the other signature libraries (its Python wrapper
+chen-signatures, pySigLib, iisignature and sigkernel) on the same inputs,
 each result checked before its time counts. Suites are TOML files in
 [`suites/`](suites); the harness in [`harness/`](harness) runs each library
 through a small adapter process, all of them taking turns case by case, each

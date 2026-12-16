@@ -12,6 +12,7 @@ import html
 import io
 import json
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 OURS = "ChenSignatures.jl"
@@ -114,7 +115,25 @@ def _cell(cell, ours, absolute):
     return f"{x:.2f}×" if x is not None else "ok"
 
 
-def markdown(meta: dict, rows: list[dict], absolute: bool = False) -> str:
+def _shown(cases, libs, absolute):
+    return [lib for lib in libs if any(lib in c and c[lib]["status"] != "unsupported"
+                                       for c in cases.values())
+            and (absolute or lib != OURS)]
+
+
+def _group_table(cases, shown, absolute, label=None) -> list[str]:
+    """A group's Markdown table: a row per case, a column per library."""
+    label = label or (lambda row: _params_text(row))
+    lines = ["| case | " + " | ".join(shown) + " |", "|---" * (len(shown) + 1) + "|"]
+    for case in cases.values():
+        any_row = next(iter(case.values()))
+        lines.append(f"| {label(any_row)} | "
+                     + " | ".join(_cell(case.get(lib), case.get(OURS), absolute) for lib in shown)
+                     + " |")
+    return lines
+
+
+def markdown(meta: dict, rows: list[dict], absolute: bool = False, tables: bool = True) -> str:
     libs = libraries(rows)
     m = meta["machine"]
     cap = meta.get("memory_limit")
@@ -123,11 +142,13 @@ def markdown(meta: dict, rows: list[dict], absolute: bool = False) -> str:
                 "not validated.**", ""] if meta.get("partial") else []),
              f"{m.get('cpu', '?')}, {meta['threads']} thread(s); min over repeats"
              + (f"; memory capped at {cap} per library." if cap else "."), "",
-             "| Library | Version | ok | mismatch | error / timeout | out of memory | unsupported |",
-             "|---|---|---|---|---|---|---|"]
+             "| Library | Version | ok | unchecked | mismatch | error / timeout | out of memory "
+             "| unsupported |",
+             "|---|---|---|---|---|---|---|---|"]
     for lib, s in _status_table(rows).items():
         c = s["counts"]
-        lines.append(f"| {lib} | {s['version']} | {c.get('ok', 0)} | {c.get('mismatch', 0)} | "
+        lines.append(f"| {lib} | {s['version']} | {c.get('ok', 0)} | "
+                     f"{c.get('unvalidated', 0) + c.get('disputed', 0)} | {c.get('mismatch', 0)} | "
                      f"{c.get('error', 0) + c.get('timeout', 0)} | {c.get('oom', 0)} | "
                      f"{c.get('unsupported', 0)} |")
     problems = [(lib, s["first_problem"]) for lib, s in _status_table(rows).items()
@@ -135,26 +156,21 @@ def markdown(meta: dict, rows: list[dict], absolute: bool = False) -> str:
     if problems:
         lines += ["", "**Problems** (first per library):", ""]
         for lib, r in problems:
-            detail = (r.get("error") or f"relative error {r.get('rel_error', '?'):.2e}")
-            detail = str(detail).strip().splitlines()[0][:200]
+            detail = r.get("error") or (f"relative error {r['rel_error']:.2e}"
+                                        if "rel_error" in r else "no detail")
+            detail = (str(detail).strip().splitlines() or ["no detail"])[0][:200]
             lines.append(f"- {lib}, `{r['case']}`: {r['status']}: {detail}")
-    lines += ["", (f"Cells: our time, and for other libraries their time ÷ ours "
+    lines += ["", "Unchecked: no other implementation to check against, or none that agree.",
+              "", (f"Cells: our time, and for other libraries their time ÷ ours "
                    if absolute else "Cells: each library's time ÷ ours ")
               + f"(above 1: {OURS} is faster), on this run's machine.", ""]
+    if not tables:
+        return "\n".join(lines)
     for (op, mode, dtype, device), cases in _groups(rows).items():
-        shown = [lib for lib in libs if any(lib in c and c[lib]["status"] != "unsupported"
-                                            for c in cases.values())
-                 and (absolute or lib != OURS)]
-        if not shown:
-            continue
-        lines += [f"### {op}, {mode}, {dtype}, {device}", "",
-                  "| case | " + " | ".join(shown) + " |", "|---" * (len(shown) + 1) + "|"]
-        for case in cases.values():
-            any_row = next(iter(case.values()))
-            ours = case.get(OURS)
-            lines.append(f"| {_params_text(any_row)} | "
-                         + " | ".join(_cell(case.get(lib), ours, absolute) for lib in shown) + " |")
-        lines.append("")
+        shown = _shown(cases, libs, absolute)
+        if shown:
+            lines += [f"### {op}, {mode}, {dtype}, {device}", "",
+                      *_group_table(cases, shown, absolute), ""]
     return "\n".join(lines)
 
 
@@ -173,13 +189,14 @@ def _sweeps(cases: dict) -> dict[str, list[tuple]]:
         if base is not None:
             points.append((next(iter(base.values()))["params"][axis], base))
         uniq = {v: c for v, c in points}
-        axes[axis] = sorted(uniq.items())
+        numeric = all(isinstance(v, (int, float)) for v in uniq)
+        axes[axis] = sorted(uniq.items()) if numeric else list(uniq.items())
     return axes
 
 
 def _svg(fig) -> str:
     buf = io.StringIO()
-    fig.savefig(buf, format="svg", bbox_inches="tight")
+    fig.savefig(buf, format="svg")
     import matplotlib.pyplot as plt
     plt.close(fig)
     text = buf.getvalue()
@@ -203,22 +220,25 @@ def _sweep_plot(title, axis, points, libs):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(3.6, 2.6))
+    fig, ax = plt.subplots(figsize=(3.4, 2.6), layout="constrained")
+    values = [v for v, _ in points]
+    numeric = all(isinstance(v, (int, float)) for v in values)
+    # Text values (a kernel's name) are categories, evenly spaced in suite order.
+    where = values if numeric else list(range(len(values)))
     for lib in libs:
         if lib == OURS:
             continue
         xs, ys = [], []
-        for value, case in points:
+        for x_at, (_, case) in zip(where, points):
             x = ratio(case.get(lib), case.get(OURS))
             if x is not None:
-                xs.append(value)
+                xs.append(x_at)
                 ys.append(x)
         if xs:
             ax.plot(xs, ys, marker="o", color=COLORS.get(lib, "gray"), label=lib)
-    values = [v for v, _ in points]
-    if min(values) > 0 and max(values) / min(values) >= 20:
+    if numeric and min(values) > 0 and max(values) / min(values) >= 10:
         ax.set_xscale("log")
-    ax.set_xticks(values, [f"{v:g}" for v in values])
+    ax.set_xticks(where, [f"{v:g}" if numeric else str(v) for v in values])
     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xlabel(axis)
     _ratio_axis(ax)
@@ -232,6 +252,7 @@ def _history_plot(history, op, mode, libs, cpu):
     come with several."""
     import matplotlib
     matplotlib.use("Agg")
+    import matplotlib.dates
     import matplotlib.pyplot as plt
     series = defaultdict(list)
     for meta, rows in history:
@@ -246,17 +267,26 @@ def _history_plot(history, op, mode, libs, cpu):
         for lib, r in base.items():
             x = ratio(r, ours) if lib != OURS else None
             if x is not None:
-                series[lib].append((meta["started"][:16].replace("T", " "), x))
+                series[lib].append((datetime.fromisoformat(meta["started"]), x))
     if not any(len(v) > 1 for v in series.values()):
         return ""
-    fig, ax = plt.subplots(figsize=(3.6, 2.6))
+    fig, ax = plt.subplots(figsize=(3.4, 2.6), layout="constrained")
     for lib, points in series.items():
+        points.sort()
         ax.plot([p[0] for p in points], [p[1] for p in points], marker="o",
                 color=COLORS.get(lib, "gray"), label=lib)
+    locator = matplotlib.dates.AutoDateLocator(maxticks=5)
+    ax.xaxis.set_major_locator(locator)
+    ax.xaxis.set_major_formatter(matplotlib.dates.ConciseDateFormatter(locator))
     _ratio_axis(ax)
     ax.set_title("base case over time, this CPU", fontsize=9)
-    ax.tick_params(axis="x", rotation=45, labelsize=7)
     return _svg(fig)
+
+
+def _code(text: str) -> str:
+    """`x` as <code>x</code>, in text already escaped."""
+    parts = text.split("`")
+    return "".join(f"<code>{p}</code>" if i % 2 else p for i, p in enumerate(parts))
 
 
 def _md_table_to_html(md: str) -> str:
@@ -269,22 +299,22 @@ def _md_table_to_html(md: str) -> str:
             tag = "th" if not in_table else "td"
             out.append("<tr>" + "".join(f"<{tag}>{html.escape(c)}</{tag}>" for c in cells) + "</tr>")
             if not in_table:
-                out.insert(len(out) - 1, "<table>")
+                out.insert(len(out) - 1, "<div class='scroll'><table>")
                 in_table = True
         else:
             if in_table:
-                out.append("</table>")
+                out.append("</table></div>")
                 in_table = False
             if line.startswith("### "):
                 out.append(f"<h3>{html.escape(line[4:])}</h3>")
             elif line.startswith("## "):
                 out.append(f"<h2>{html.escape(line[3:])}</h2>")
             elif line.startswith("- "):
-                out.append(f"<p class='problem'>{html.escape(line[2:])}</p>")
+                out.append(f"<p class='problem'>{_code(html.escape(line[2:]))}</p>")
             elif line.strip():
                 out.append(f"<p>{html.escape(line).replace('**', '')}</p>")
     if in_table:
-        out.append("</table>")
+        out.append("</table></div>")
     return "\n".join(out)
 
 
@@ -297,20 +327,72 @@ compilation are excluded. Ratios compare libraries within the same run on
 the same machine; absolute times from different machines are not comparable."""
 
 
+def _short_label(cases):
+    """Row labels for a group's table on the page: what differs from the base
+    case (``N=100``), ``base`` for the base, a hand-picked case's name."""
+    base = next((next(iter(c.values())) for c in cases.values()
+                 if next(iter(c.values())).get("label") == "base"), None)
+
+    def label(row):
+        if base is None:
+            return _params_text(row)
+        diff = {k: v for k, v in row["params"].items() if base["params"].get(k) != v}
+        if not diff:
+            return "base"
+        text = ", ".join(f"{k}={v}" for k, v in diff.items())
+        name = row.get("label", "")
+        return f"{name} ({text})" if name and not name.startswith("sweep") else text
+    return label
+
+
+def _slug(text: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in text.lower()).strip("-")
+
+
 def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False) -> str:
+    """The page: a slideshow, an overview then one slide per benchmark (its plots,
+    all the same size, beside its table), with contents on top; the arrow keys
+    move between slides."""
     libs = libraries(rows)
-    parts = []
-    groups = _groups(rows)
-    for (op, mode, dtype, device), cases in groups.items():
-        if dtype != "Float64" or device != "cpu":
+    slides = []
+    for (op, mode, dtype, device), cases in _groups(rows).items():
+        shown = _shown(cases, libs, absolute)
+        if not shown:
             continue
-        plots = [_sweep_plot(f"varying {axis}", axis, points, libs)
-                 for axis, points in _sweeps(cases).items()]
-        hist = _history_plot(history, op, mode, libs, meta["machine"].get("cpu")) if history else ""
-        if plots or hist:
-            parts.append(f"<h3>{html.escape(op)}, {html.escape(mode)}</h3><div class='plots'>"
-                         + "".join(plots) + hist + "</div>")
-    body = _md_table_to_html(markdown(meta, rows, absolute))
+        plots = []
+        if dtype == "Float64" and device == "cpu":
+            plots = [_sweep_plot(f"varying {axis}", axis, points, libs)
+                     for axis, points in _sweeps(cases).items()]
+            if history:
+                plots.append(_history_plot(history, op, mode, libs, meta["machine"].get("cpu")))
+        plots = [p for p in plots if p]
+        table = _md_table_to_html("\n".join(_group_table(cases, shown, absolute,
+                                                         _short_label(cases))))
+        title = f"{op}, {mode}" + ("" if dtype == "Float64" else f", {dtype}") \
+            + ("" if device == "cpu" else f", {device}")
+        base = next((r for c in cases.values() for r in c.values()
+                     if r.get("label") == "base"), None)
+        body = (f"<p class='base'>Base case: {html.escape(_params_text(base))}. "
+                "Each plot varies one parameter from it.</p>" if base and plots else "") \
+            + (f"<div class='plots'>{''.join(plots)}</div>" if plots else "") \
+            + f"<div class='table'>{table}</div>"
+        slides.append((title, f"<div class='group'>{body}</div>"))
+    # Without the summary's heading: the slide has its own.
+    overview = _md_table_to_html(markdown(meta, rows, absolute, tables=False).split("\n", 1)[1])
+    overview = f"""<p>{html.escape(METHOD)}</p>
+{overview}
+<p>Ratios depend on the CPU, and GitHub's runners come with several: the history
+plots show only runs on this one. Each slide is one benchmark; each of its plots
+varies one parameter from the base case named on the slide.</p>
+<p>Parameters: N points per path (M for the second path of a kernel), d the
+path's dimension, m the truncation level, batch the paths per call (B1 and B2
+on the two sides of a Gram matrix), dyadic_order the refinement of the
+kernel's PDE grid, static_kernel the kernel applied to increments.</p>"""
+    slides.insert(0, ("Overview", overview))
+    nav = "".join(f'<a href="#{_slug(t)}">{html.escape(t)}</a>' for t, _ in slides)
+    # data-slide, not id: an id would make the browser scroll to the slide.
+    sections = "".join(f'<section data-slide="{_slug(t)}"><h2>{html.escape(t)}</h2>{b}</section>'
+                       for t, b in slides)
     key = "".join(f'<span style="--c:{COLORS.get(lib, "gray")}">{html.escape(lib)}</span>'
                   for lib in libs if lib != OURS)
     return f"""<!doctype html>
@@ -318,30 +400,106 @@ def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False) 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ChenSignatures.jl benchmarks</title>
 <style>
-body {{ font-family: system-ui, sans-serif; max-width: 1100px; margin: 2rem auto; padding: 0 1rem;
-       color: #1f2328; }}
-table {{ border-collapse: collapse; margin: .5rem 0 1.5rem; font-size: .85rem; }}
-th, td {{ border: 1px solid #d0d7de; padding: .25rem .5rem; text-align: right; }}
+:root {{ --fg: #1f2328; --muted: #59636e; --line: #d0d7de; --bg: white; --problem: #9a3412;
+        color-scheme: light; }}
+:root.dark {{ --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --bg: #1f2424;
+             --problem: #f0883e; color-scheme: dark; }}
+html {{ background: var(--bg); }}
+body {{ font-family: system-ui, sans-serif; max-width: 1500px; margin: 2rem auto; padding: 0 1rem;
+       color: var(--fg); }}
+h2 {{ font-size: 1.2rem; margin: .8rem 0; }}
+.scroll {{ overflow-x: auto; max-width: 100%; }}
+table {{ border-collapse: collapse; margin: 0 0 1rem; font-size: .85rem; }}
+th, td {{ border: 1px solid var(--line); padding: .25rem .5rem; text-align: right; }}
 th:first-child, td:first-child {{ text-align: left; }}
-.plots {{ display: flex; flex-wrap: wrap; gap: .8rem; }}
-.plots svg {{ width: 255px; height: auto; }}
-.problem {{ color: #9a3412; font-size: .85rem; }}
-.key {{ display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .9rem; position: sticky; top: 0;
-        background: white; padding: .4rem 0; border-bottom: 1px solid #d0d7de; }}
+header {{ border-bottom: 1px solid var(--line); padding-bottom: .5rem; }}
+nav {{ display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }}
+nav a {{ padding: .15rem .5rem; border: 1px solid var(--line); border-radius: 1rem;
+         font-size: .85rem; color: inherit; text-decoration: none; }}
+nav a.current {{ background: var(--fg); color: var(--bg); border-color: var(--fg); }}
+nav .hint {{ font-size: .8rem; color: var(--muted); margin-left: .5rem; }}
+@media (hover: none) {{ nav .hint {{ display: none; }} }}
+.key {{ display: flex; gap: 1.2rem; flex-wrap: wrap; font-size: .9rem; margin-top: .5rem; }}
 .key span::before {{ content: ""; display: inline-block; width: .8rem; height: .8rem;
                      margin-right: .35rem; vertical-align: -.1rem; border-radius: 50%;
                      background: var(--c); }}
+section:not(.current) {{ display: none; }}
+.group {{ display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }}
+.base {{ flex-basis: 100%; margin: 0; color: var(--muted); }}
+/* Plots in 1, 2 or 3 columns by width, the table right after them. */
+.plots {{ display: grid; grid-template-columns: 300px; gap: .5rem; }}
+@media (min-width: 640px) {{ .plots {{ grid-template-columns: repeat(2, 300px); }} }}
+@media (min-width: 1460px) {{ .plots {{ grid-template-columns: repeat(3, 300px); }} }}
+.plots svg {{ width: 300px; height: auto; border-radius: 4px; }}
+.problem {{ color: var(--problem); font-size: .85rem; }}
+.embedded body {{ margin-top: 0; }}
+.embedded h1 {{ display: none; }}
 </style></head><body>
 <h1>ChenSignatures.jl benchmarks</h1>
-<p>{html.escape(METHOD)}</p>
-<h2>Sweeps</h2>
-<p>Measured on {html.escape(meta["machine"].get("cpu", "?"))}, {meta["threads"]} thread(s),
-{html.escape(meta["started"][:10])}. Ratios depend on the CPU, and GitHub's runners come with
-several: the history plots show only runs on this one.</p>
-<p>Each plot varies one parameter around the base case; above the line, {OURS} is faster.</p>
+<header>
+<nav>{nav}<span class="hint">← → to move</span></nav>
 <div class="key">{key}</div>
-{''.join(parts)}
-{body}
+</header>
+{sections}
+<script>
+const root = document.documentElement;
+// Embedded in the docs (docs/src/benchmarks.md): the docs page has the title,
+// and its theme decides light or dark. Standalone, the system's setting does.
+const embedded = window.self !== window.top;
+if (embedded) root.classList.add("embedded");
+function theme() {{
+  let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  try {{
+    // Documenter has several themes, light and dark: go by its background,
+    // which it sets on the root element.
+    const d = window.parent.document;
+    for (const el of [d.body, d.documentElement]) {{
+      const [r, g, b, a = 1] = getComputedStyle(el).backgroundColor.match(/[\\d.]+/g).map(Number);
+      if (embedded && a > 0) {{
+        dark = 0.299 * r + 0.587 * g + 0.114 * b < 128;
+        root.style.setProperty("--bg", `rgb(${{r}}, ${{g}}, ${{b}})`);  // the docs' own
+      }}
+    }}
+  }} catch (e) {{}}
+  root.classList.toggle("dark", dark);
+}}
+theme();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+try {{
+  if (embedded) new MutationObserver(theme).observe(window.parent.document.documentElement,
+                                                    {{attributes: true, attributeFilter: ["class"]}});
+}} catch (e) {{}}
+
+// Slides: the hash names the current one, so a slide can be linked to.
+const slides = [...document.querySelectorAll("section")];
+const links = [...document.querySelectorAll("nav a")];
+function show() {{
+  const name = location.hash.slice(1);
+  const i = Math.max(0, slides.findIndex(s => s.dataset.slide === name));
+  slides.forEach((s, j) => s.classList.toggle("current", j === i));
+  links.forEach((a, j) => a.classList.toggle("current", j === i));
+  return i;
+}}
+function go(i) {{
+  i = Math.min(slides.length - 1, Math.max(0, i));
+  // An absolute URL: Firefox resolves a relative one against the page that
+  // called, which is the docs page when the keys are pressed there. Replaced,
+  // not pushed: going through slides does not fill the browser's history.
+  history.replaceState(null, "", new URL("#" + slides[i].dataset.slide, document.URL).href);
+  show();
+}}
+window.benchmarksMove = by => go(show() + by);
+links.forEach((a, i) => a.addEventListener("click", e => {{ e.preventDefault(); go(i); }}));
+window.addEventListener("hashchange", show);
+show();
+document.addEventListener("keydown", e => {{
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === "ArrowRight") benchmarksMove(1);
+  else if (e.key === "ArrowLeft") benchmarksMove(-1);
+  else return;
+  e.preventDefault();
+}});
+</script>
 </body></html>"""
 
 

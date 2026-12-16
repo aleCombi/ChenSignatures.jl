@@ -105,7 +105,7 @@ class Runner:
 
     def __init__(self, libraries: list[str], out: Path, threads: int, warmup: int,
                  repeats: int, budget: float, timeout: float, memory_limit: str | None = "8G",
-                 total_memory_limit: str | None = "14G", log=print):
+                 total_memory_limit: str | None = "14G", log=print, times: bool = True):
         known = registry()
         unknown = [lib for lib in libraries if lib not in known]
         if unknown:
@@ -116,6 +116,7 @@ class Runner:
         self.budget, self.timeout, self.memory_limit, self.log = budget, timeout, memory_limit, log
         self.total_memory_limit = total_memory_limit if memory_limit else None
         self.group: MemoryGroup | None = None
+        self.times = times  # off on GitHub, whose logs are public: ratios only
 
     def _start(self, library: str) -> Adapter | Exception:
         self.log(f"  starting {library} ...")
@@ -196,11 +197,16 @@ class Runner:
             for i, (case, libs) in enumerate(self._plan(cases), 1):
                 k = i % len(libs)
                 for lib in libs[k:] + libs[:k]:  # rotate who goes first
-                    a = adapters[lib]
+                    a, restarted = adapters[lib], False
                     if isinstance(a, Adapter) and not a.alive():
-                        # Killed while idle (e.g. by the total cap): start afresh.
+                        # Killed while idle, by the total cap if nothing else: the caps
+                        # are too tight. An error on this case, and a fresh process.
                         adapters[lib] = a = self._start(lib)
-                    if isinstance(a, Exception):
+                        restarted = True
+                        row = {**self._row(case, lib), "status": "error",
+                               "error": "the adapter died while idle, killed by the total "
+                                        f"memory cap ({self.total_memory_limit}) or otherwise"}
+                    elif isinstance(a, Exception):
                         row = {**self._row(case, lib), "status": "error",
                                "error": f"adapter did not start: {a}"}
                     else:
@@ -209,9 +215,10 @@ class Runner:
                     partial.write(json.dumps(row) + "\n")
                     partial.flush()
                     shown = (f"{row['min_ms']:.3f} ms, mem {row.get('mem_mb')} MB"
-                             if "min_ms" in row else row.get("error", "")[:80])
+                             if "min_ms" in row and self.times else row.get("error", "")[:80])
                     self.log(f"  [{i}] {lib:<18} {row['status']:<12} {case.id}  {shown}")
-                    if row["status"] in ("oom", "timeout", "error") and isinstance(a, Adapter):
+                    if (row["status"] in ("oom", "timeout", "error") and isinstance(a, Adapter)
+                            and not restarted):
                         a.close()
                         adapters[lib] = self._start(lib)  # a fresh process for the next case
         finally:

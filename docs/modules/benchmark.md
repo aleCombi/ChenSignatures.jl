@@ -14,19 +14,27 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   libraries are) owns cases, inputs, timing rules, validation, memory caps
   and reports. **An adapter** (`benchmark/harness/adapters/`, one per
   library, in its own environment) only translates a request into that
-  library's calls and conventions: pySigLib's and sigkernel's RBF σ is our
-  2σ², pySigLib's log-signature needs `method=2` for the Lyndon basis,
-  ChenSignatures.jl takes paths as (N, d, batch). Adapters speak JSON lines
+  library's calls and conventions (parameter scales, bases, array
+  layouts). Adapters speak JSON lines
   on stdin and stdout; the protocol is described at the top of
   `adapters/julia/adapter.jl`.
 - **Published results live on `gh-pages` under `/benchmarks/`,** outside
   Documenter's version folders, which `deploydocs` leaves alone.
   `Benchmarks.yml` runs the libraries in a job with read-only access and
   no stored credentials, as it installs and runs their latest releases,
-  some built from source; a separate short job publishes, with write
-  access and the concurrency group it shares with `Documentation.yml`, so
-  the two never push to `gh-pages` at once and the docs never wait for a
-  benchmark run.
+  some built from source. A separate short job publishes, with write
+  access: it trusts nothing from the first job but its two data files,
+  rewritten as published rows, runs only the harness at its locked
+  versions, and holds the token for the push alone. It retries the push
+  rather than share `Documentation.yml`'s concurrency group, in which a
+  docs build would cancel a waiting publish.
+- **The docs embed the page; they do not build it.** `docs/src/benchmarks.md`
+  shows `/benchmarks/` in a frame, so every version of the docs shows the
+  latest run, and a note while none is published. It relies on three
+  things of the page (`report.py`): its path, the `embedded` class the
+  page sets on itself in a frame (no title of its own), and
+  `benchmarksMove`, which the docs call so the arrow keys work wherever
+  the focus is. The page follows the docs' light or dark theme.
 
 ## Invariants
 
@@ -103,9 +111,9 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   the adapter restarts. `oom` is reported but does not fail the run: it
   is a library's limit at that size (pySigLib's Gram gradient and
   sigkernel's Gram at N=500). The total cap can instead kill whichever
-  adapter is largest, idle or not; that is recorded as an `error`, which
-  fails the run, as it means the caps are too tight, not that the library
-  is. On GitHub the caps need the runner user's systemd manager, started
+  adapter is largest, idle or not; that is recorded as an `error` (on the
+  case it was running, or the next case of an idle one), which fails the
+  run, as it means the caps are too tight, not that the library is. On GitHub the caps need the runner user's systemd manager, started
   by enabling lingering. What would change it: libraries whose large
   cases fit, or a machine with more memory.
 
@@ -140,19 +148,26 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   What would change it: iisignature publishing Linux wheels.
 
 - **Only ratios are published; absolute times stay on the laptop.** The
-  GitHub job summary, the run's artifact, the page and the history on
-  `gh-pages` carry ratios, statuses, versions and the CPU model; not the
-  times, nor what gives them away (the repeat count, which is about the
-  time budget over one call's time), nor memory. Local reports add our
-  absolute times with `--absolute`. On a shared runner an absolute time says little,
-  and the ratios are what the comparison is for. GitHub's runners come with
-  several CPUs (AMD EPYC 9V74, Intel Xeon 6975P in one evening of runs,
-  2026-12-15), and ratios differ between them for real: pySigLib's `sig`
-  at m=6 was 0.34 of our time on the Xeon and 0.63 on the EPYC. What would
-  change it: a dedicated machine, whose absolute times would mean something.
+  GitHub job's log (`--no-times`) and summary, the run's artifact, the
+  page and the history on `gh-pages` carry ratios, statuses, versions
+  and the CPU model; not the times, nor what gives them away (the repeat
+  count, which is about the time budget over one call's time), nor
+  memory. Local reports add our absolute times with `--absolute`. On a
+  shared runner an absolute time says little, and the ratios are what
+  the comparison is for. GitHub's runners come with several CPUs (AMD
+  EPYC 9V74, Intel Xeon 6975P in one evening of runs, 2026-12-15), and
+  ratios differ between them for real: pySigLib's `sig` at m=6 was 0.34
+  of our time on the Xeon and 0.63 on the EPYC. What would change it: a
+  dedicated machine, whose absolute times would mean something. The test
+  runs of 2026-12-15, before this rule, left times in old `gh-pages`
+  commits; the branch's history was not rewritten for them.
 
-- **The report is static HTML with matplotlib SVG plots,** rebuilt from
-  the history on `gh-pages` by each passing run: no JavaScript framework,
-  no server. The same command renders a laptop run to a local folder.
-  What would change it: a page that needs interaction static plots cannot
-  give.
+- **The report is one static HTML page with matplotlib SVG plots,**
+  rebuilt from the history on `gh-pages` by each passing run: no
+  JavaScript framework, no server. It is a slideshow, one benchmark per
+  slide with its plots (all the same size) beside its table, moved through
+  with the arrow keys or its contents; a few lines of script show one
+  slide at a time and name it in the URL. One page of every benchmark
+  made the plots too small to read beside their tables. The same command
+  renders a laptop run to a local folder. What would change it: a page
+  that needs interaction static plots cannot give.

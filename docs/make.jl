@@ -16,6 +16,7 @@ makedocs(;
         "Home" => "index.md",
         "API Reference" => "api.md",
         "How it works" => "algorithm.md",
+        "Benchmarks" => "benchmarks.md",
         "Contributing" => "contributing.md",
     ],
     checkdocs=:exports,
