@@ -35,6 +35,7 @@ sig(paths, 4)                     # 120 × 32, threaded
 logsig(paths, basis)              # 32 × 32
 
 sig_kernel(path ./ 10, randn(80, 3) ./ 10)  # untruncated signature kernel (PDE)
+sig_kernel(paths ./ 10, randn(80, 3, 32) ./ 10)  # 32 pairs at once: a 32-vector
 sig_gram(paths; dyadic_order=1)   # 32 × 32 Gram matrix, threaded
 sig_gram(paths; static_kernel=RBFKernel(0.5))
 sig_gram(paths, 4)                # truncated at level 4

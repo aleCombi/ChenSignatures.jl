@@ -205,6 +205,14 @@ that leaves the CPU waiting on latency. [`sig_gram`](@ref) therefore solves 16 p
 side by side, one per SIMD lane. A group shares its ``x`` path, so the inner products of
 all its pairs are one matrix product. The one-batch form computes only ``a \le b``.
 
+**Batches of pairs.** [`sig_kernel`](@ref) on two batches solves its pairs the same
+way, up to 16 per group, each lane its own pair. A grid column is swept along the
+shorter path, so it stays in the L1 cache. The cell coefficients are computed inside
+the sweep of the column's first refinement, and the recurrence is written as
+``K_{i+1,j+1} = K_{i+1,j} A + (K_{i,j+1} A - K_{i,j} B)``, so the serial chain carries
+one fused multiply-add per cell. The gradient keeps each group's grid and runs the
+adjoint below lane by lane in the same way.
+
 **Gradient.** The adjoint runs the recurrence backwards over the stored grid: each cell
 sends ``\bar K_{i+1,j+1}`` times the coefficients to its three predecessors, and
 ``\bar K_{i+1,j+1} \, \partial K_{i+1,j+1} / \partial c`` to the cell's inner product

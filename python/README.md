@@ -55,6 +55,7 @@ Y = np.random.randn(80, 3, 16)
 K = chen.sig_gram(X, Y)                          # (32, 16), untruncated (PDE) kernel
 K = chen.sig_gram(X, dyadic_order=1, static_kernel=chen.RBFKernel(0.5))
 k = chen.sig_kernel(X[:, :, 0], Y[:, :, 0])      # one pair
+k = chen.sig_kernel(X, np.random.randn(80, 3, 32))  # (32,): pairs X[:, :, b], Y'[:, :, b]
 K4 = chen.sig_gram(X, Y, m=4)                    # kernel of signatures truncated at level 4
 ```
 
@@ -76,7 +77,7 @@ K.sum().backward()
 ```
 
 CUDA tensors run `sig_gram` / `sig_kernel` on the GPU without copying to the host
-(linear or RBF static kernel). This needs CUDA.jl, installed once with `chen.install_gpu()`.
+(linear or RBF static kernel); a batch of pairs in `sig_kernel` runs there pair by pair. This needs CUDA.jl, installed once with `chen.install_gpu()`.
 The first GPU call in a process loads CUDA.jl and compiles the kernels (10–30 s).
 Loading GPU support also switches torch's autograd to run backward passes on the
 calling thread (`torch.autograd.set_multithreading_enabled(False)`): Julia cannot be
@@ -93,7 +94,7 @@ called from torch's per-device worker threads.
 | `prepare_logsig(d, m)` | Lyndon basis for `logsig`, reusable across paths |
 | `logsig(path, basis)` | Log-signature in the Lyndon basis |
 | `rolling_sig(path, m, window_size)` | Signatures of rolling windows |
-| `sig_kernel(x, y)`, `sig_gram(X, Y)` | Signature kernel of a pair, Gram matrix of two batches |
+| `sig_kernel(x, y)`, `sig_gram(X, Y)` | Signature kernel of a pair (or of each pair of two `(N, d, B)` batches), Gram matrix of two batches |
 | `LinearKernel()`, `RBFKernel(sigma)` | Static kernels for `sig_kernel` / `sig_gram` |
 | `time_augment(path)`, `lead_lag(path)` | Path augmentations |
 | `sig_time`, `sig_leadlag`, `logsig_time`, `logsig_leadlag` | Signature or log-signature of the augmented path |

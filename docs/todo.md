@@ -24,8 +24,8 @@ for its entry may have a plan in docs/plans/<item>.md. -->
 
 - **chen-signatures costs about 370 µs per call.** `chen.sig_kernel` on
   one pair of 100-point paths takes 425 µs where ChenSignatures.jl takes
-  53 µs, so a loop over pairs is 8× slower than in Julia; batched calls
-  (`sig_gram`, batched `sig`) match Julia within 1.0–1.3× (comparison
+  53 µs, so a loop over single pairs is 8× slower than in Julia; batched
+  calls (`sig_gram`, batched `sig`) match Julia within 1.0–1.3× (comparison
   suite, 2026-12-15). Profile where a call's time goes (array conversion,
   layout copy, the C entry point) and cut it.
 
@@ -72,10 +72,10 @@ answer goes to design.md and the entry is deleted. -->
   weekly run also shows a regression between releases.
 - **The last version that worked, for a library that breaks,** in the
   benchmark job summary, read from the history on `gh-pages`.
-- **A batched `sig_kernel`.** On a batch of pairs pySigLib is 2x faster
-  than a loop of our single-pair calls, where our `sig_gram`, which
-  solves pairs together in SIMD lanes, is 2.7x faster than its Gram
-  (2026-12-15, `benchmark/suites/comparison.toml`).
+- **The batched `sig_kernel` on the GPU.** The GPU extension covers
+  `sig_gram` only: `sig_kernel` on two GPU batches falls to the CPU code
+  and fails on scalar indexing, and `chen.torch.sig_kernel` on CUDA
+  batches loops over pairs.
 - **The AD backends in the regression suite.** The same gradients through
   Zygote, Enzyme and Mooncake, as a `backend` parameter in
   `benchmark/benchmarks.jl`: all three are meant to reach the same

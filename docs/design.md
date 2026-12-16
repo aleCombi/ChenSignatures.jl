@@ -57,6 +57,17 @@ and any rules it adds to [metadoc.md](metadoc.md).
   code to maintain, which is why they are not the default. What would
   change it: an AD system that matches these adjoints on its own.
 
+- **A batch is the same function on an array of one more dimension.** `sig`,
+  `logsig` and `sig_kernel` take one path as an `N × d` matrix and a batch
+  as `N × d × B`. `sig_kernel` on two batches pairs them up,
+  `k[b] = sig_kernel(X[:, :, b], Y[:, :, b])`, where `sig_gram` takes every
+  pair. Julia names a concept once and lets methods differ by argument
+  types, and pySigLib's `sig_kernel` also takes batches of pairs
+  (2026-12-16). Rejected: a new name such as `sig_kernels`, which would
+  break the pattern `sig` and `logsig` already follow. The Python wrapper
+  follows it too: `chen.sig_kernel` on `(N, d, B)` arrays. What would
+  change it: a shape that is ambiguous between one path and a batch.
+
 - **GPU through KernelAbstractions with a handwritten adjoint kernel, not
   through Reactant.** Zygote, Enzyme and Mooncake all use the adjoint kernel
   through the ChainRules rule. Reactant compiles the forward kernel but

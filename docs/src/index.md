@@ -122,6 +122,7 @@ sig_kernel(x, y)                        # one pair
 
 X = randn(40, 3, 8) ./ 10               # N × d × batch
 Y = randn(30, 3, 5) ./ 10
+sig_kernel(X, randn(30, 3, 8) ./ 10)    # 8 pairs (X[:, :, b], ·[:, :, b]): an 8-vector
 sig_gram(X, Y)                          # 8 × 5 Gram matrix, threaded
 sig_gram(X; dyadic_order = 1)           # 8 × 8, finer PDE grid
 sig_gram(X; static_kernel = RBFKernel(0.5))
