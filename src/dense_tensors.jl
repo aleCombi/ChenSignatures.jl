@@ -250,11 +250,24 @@ function update_signature_horner!(
     B1::Vector{T},
     B2::Vector{T}
 ) where {T,D,M}
+    return _update_horner_levels!(A_tensor, z, B1, B2, M)
+end
+
+# `update_signature_horner!` for levels 1..kmax only: levels above kmax are left as
+# they are. The reverse pass of `sig` never reads the top level, so it rewinds the
+# signature with kmax = M - 1 and skips most of the work.
+function _update_horner_levels!(
+    A_tensor::Tensor{T,D,M},
+    z::SVector{D,T},
+    B1::Vector{T},
+    B2::Vector{T},
+    kmax::Int,
+) where {T,D,M}
     coeffs = A_tensor.coeffs
     off = A_tensor.offsets
-    
+
     @inbounds begin
-        for k in M:-1:2
+        for k in kmax:-1:2
             inv_k = inv(T(k))
             for d in 1:D
                 B1[d] = z[d] * inv_k

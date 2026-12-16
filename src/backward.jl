@@ -193,7 +193,8 @@ Reverse pass of the truncated signature by reversibility.
 
 - `x̄`: `N×D` output, overwritten with ∂L/∂path.
 - `path`: the `N×D` path.
-- `S`: the signature of `path` (destroyed: it is rewound to the unit tensor).
+- `S`: the signature of `path` (destroyed: levels below `M` are rewound to the
+  unit tensor, level `M` is left as it was).
 - `G`: the cotangent ∂L/∂S (destroyed). Level 0 is ignored.
 - `ws`: a `SigBackwardWorkspace`.
 
@@ -210,8 +211,8 @@ function sig_pullback!(
     fill!(xbar, zero(T))
     @inbounds for j in N-1:-1:1
         z = SVector{D,T}(ntuple(d -> path[j+1, d] - path[j, d], Val(D)))
-        # S_j -> S_{j-1}
-        update_signature_horner!(S, -z, ws.fwd.B1, ws.fwd.B2)
+        # S_j -> S_{j-1}, below the top level: the adjoint never reads S_M
+        _update_horner_levels!(S, -z, ws.fwd.B1, ws.fwd.B2, M - 1)
         zbar = _horner_step_adjoint!(G, S, z, ws)
         for d in 1:D
             xbar[j+1, d] += zbar[d]
