@@ -6,9 +6,13 @@
 #
 # The grid is swept column by column along y, the inner loop running along x. The
 # coefficients of one cell column are computed once and reused by its 2^λ refined
-# grid columns. The recurrence is written as
-#     K[i+1, j+1] = K[i+1, j] A + (K[i, j+1] A − K[i, j] B)
-# so that the serial chain along i carries a single fused multiply-add.
+# grid columns. The recurrence is in the increment form of kernels.jl: the sweep
+# carries R = K[i+1, j+1] − K[i+1, j] along i,
+#     R ← R + (K[i, j+1] + K[i+1, j]) α + K[i, j] β,   K[i+1, j+1] = K[i+1, j] + R,
+# with A = 1 + α, B = 1 − β, so K is rounded once per cell and A, B are never formed
+# (why: docs/design.md, Float32 accuracy). The increment reads K[i, j+1], the value
+# just computed: written with R instead, it has a part free of the carry, which LLVM
+# vectorizes across iterations with lane shuffles, about twice as slow.
 
 # Most bytes of forward grids one gradient task keeps (256 MiB), lanes permitting.
 const _LANE_GRID_BYTES = 1 << 28
@@ -109,35 +113,65 @@ _PointCells{F}(xs, ys, q, Pc, Pn, κ) where {F} =
     end
 end
 
-# A and B of the scheme from the scaled cell coefficient c.
-@inline function _lane_ab(c::V) where {V}
+# α = A − 1 and β = 1 − B of the scheme from the scaled cell coefficient c.
+@inline function _lane_incr(c::V) where {V}
     T = eltype(V)
-    c2 = (c .* c) .* T(1 / 12)
-    return muladd.(c, T(1 / 2), 1 .+ c2), 1 .- c2
+    β = (c .* c) .* T(1 / 12)
+    return muladd.(c, T(1 / 2), β), β
 end
 
-# One grid column: cur = K[:, j+1] from prev = K[:, j]. With `cells`, the column's
-# coefficients come from it (and are kept in A, Bc when r > 1), else from A, Bc.
+# One grid column: cur = K[:, j+1] from prev = K[:, j], the column's coefficients
+# from `cells` (and kept in A, Bc as α, β when r > 1).
 @inline function _lane_sweep!(cur, prev, A, Bc, r::Int, cells, s)
     V = eltype(cur)
-    c = _lane_ones(V)
+    R = zero(V)
     @inbounds begin
+        c = _lane_ones(V)
         cur[1] = c
         pi = prev[1]
         i = 1
         for p in eachindex(A)
-            if cells === nothing
-                a = A[p]; b = Bc[p]
-            else
-                a, b = _lane_ab(cells(p) * s)
-                if r > 1
-                    A[p] = a; Bc[p] = b
-                end
+            α, β = _lane_incr(cells(p) * s)
+            if r > 1
+                A[p] = α; Bc[p] = β
             end
             for _ in 1:r
                 pn = prev[i+1]
-                c = muladd.(c, a, pn .* a .- pi .* b)
+                R = R .+ muladd.(c .+ pn, α, pi .* β)
+                c = pn .+ R
                 cur[i+1] = c
+                pi = pn
+                i += 1
+            end
+        end
+    end
+    return cur
+end
+
+# A refined grid column after the first of its cell column, whose α, β (in A, Bc)
+# are reused: no cells to compute, so the sweep waits on its carried chain. To keep
+# that chain at one fused multiply-add, R (1 + α) is split as R a + R δ, with
+# a = 1 + α rounded and δ = α − (a − 1) exact, and the small R δ taken one row late:
+# the error, δ times the change of R over a row, is far below the rounding of K.
+# Written this way where the cells are computed as well, LLVM shuffles its lanes.
+@inline function _lane_sweep_reuse!(cur, prev, A, Bc, r::Int)
+    V = eltype(cur)
+    R = zero(V)
+    Rl = zero(V)                       # R one row back
+    @inbounds begin
+        cur[1] = _lane_ones(V)
+        pi = prev[1]
+        i = 1
+        for p in eachindex(A)
+            α = A[p]; β = Bc[p]
+            a = 1 .+ α
+            δ = α .- (a .- 1)
+            for _ in 1:r
+                pn = prev[i+1]
+                Rn = muladd.(R, a, muladd.(δ, Rl, muladd.(pi .+ pn, α, pi .* β)))
+                Rl = R
+                R = Rn
+                cur[i+1] = pn .+ R
                 pi = pn
                 i += 1
             end
@@ -168,6 +202,8 @@ function _lane_workspace(::Type{T}, ::Val{L}, X, Y, λ::Int, κ::StaticKernel,
             x̄s = grid ? Matrix{V}(undef, D, nsx) : Matrix{V}(undef, 0, 0),
             ȳs = grid ? Matrix{V}(undef, D, nsy) : Matrix{V}(undef, 0, 0),
             Gb = grid ? Vector{V}(undef, nX) : V[],
+            Eo = grid ? Vector{V}(undef, nx + 1) : V[],
+            En = grid ? Vector{V}(undef, nx + 1) : V[],
             P̄c = grid ? P(N) : V[], P̄n = grid ? P(N) : V[])
 end
 
@@ -201,7 +237,7 @@ function _lane_group_forward!(out, ws, X, Y, b0::Int, n::Int, λ::Int, κ::Stati
         end
         for t in 1:r
             t == 1 ? _lane_sweep!(cur, prev, A, Bc, r, cells, s) :
-                     _lane_sweep!(cur, prev, A, Bc, r, nothing, s)
+                     _lane_sweep_reuse!(cur, prev, A, Bc, r)
             j += 1
             keep && copyto!(view(K, :, j), cur)
             prev, cur = cur, prev
@@ -254,48 +290,64 @@ end
 # Backward
 # ---------------------------------------------------------------------------
 
-# Adjoint of the sweeps of cell column q, from the cotangent nb of its last grid
-# column; leaves in nb the cotangent of the column before q, and in Gb the
-# cotangent of the cell coefficients (unscaled). cb is scratch.
-function _lane_column_adjoint!(nb, cb, Gb, K, first, rest, q::Int, r::Int, s)
-    nb, cb = _lane_column_adjoint1!(nb, cb, Gb, K, first, q, r, r, s)
+# The adjoint sweeps the grid columns backwards, in the increment form of the
+# forward sweep (and of _pde_adjoint! in kernels.jl). The cotangent K̄[i, j+1] of a
+# grid node is gathered from the nodes it feeds:
+#     K̄[i, j+1] = A K̄[i, j+2] + A' K̄[i+1, j+1] − B K̄[i+1, j+2],
+# the first and last through cells of column j+1, the middle one through cell i of
+# column j, with K̄[i, j+1] = K̄[i, j+2] + R̄ and R̄ carried down along i:
+#     R̄_i = R̄_{i+1} + E[i] + α'_i K̄[i+1, j+1].
+# The sweep over the cells of column j completes column j+1 this way and leaves
+# E[i] = α_{i-1} K̄[i, j+1] + β_i K̄[i+1, j+1], the part of the next column's
+# increments that comes through its own cells.
+#
+# bufs = (K̄ of column j+2, scratch for column j+1, E of column j+1, scratch for E of
+# column j); returns them rotated for the next column. Gb gets the cotangent of the
+# cell coefficients of column q (unscaled).
+function _lane_column_adjoint!(bufs, Gb, K, first, rest, q::Int, r::Int, s)
+    bufs = _lane_column_adjoint1!(bufs, Gb, K, first, q, r, r, s)
     for jj in r-1:-1:1
-        nb, cb = _lane_column_adjoint1!(nb, cb, Gb, K, rest, q, jj, r, s)
+        bufs = _lane_column_adjoint1!(bufs, Gb, K, rest, q, jj, r, s)
     end
-    return nb, cb
+    return bufs
 end
 
 # One refined grid column jj of cell column q.
-function _lane_column_adjoint1!(nb, cb, Gb, K, cells, q::Int, jj::Int, r::Int, s)
-    V = eltype(nb)
+function _lane_column_adjoint1!(bufs, Gb, K, cells, q::Int, jj::Int, r::Int, s)
+    Kn, Kc, Eo, En = bufs
+    V = eltype(Kn)
     T = eltype(V)
     half, sixth = T(1 / 2), T(1 / 6)
     @inbounds begin
         j = (q - 1) * r + jj               # grid column j → j + 1
-        i = lastindex(nb) - 1
-        carry = nb[i+1]
-        pend = zero(V)
+        i = lastindex(Kc) - 1              # the top cell row
+        R = Eo[i+1]
+        g = Kn[i+1] .+ R                   # K̄[i+1, j+1], complete
+        Kc[i+1] = g
+        pend = zero(V)                     # β_{i+1} K̄[i+2, j+1]
         for p in lastindex(Gb):-1:1
             c = cells(p) * s               # recomputed on every refined column
-            a, b = _lane_ab(c)
+            α, β = _lane_incr(c)
             # ∂A/∂c = 1/2 + c/6,  ∂B/∂c = −c/6
             db = c .* sixth
             da = half .+ db
             acc = zero(V)
             for _ in 1:r
-                g = carry
-                ga = g .* a
-                cb[i+1] = ga .+ pend
-                carry = muladd.(g, a, nb[i])
-                pend = -(g .* b)
+                # cell i: K̄ of the node it produces is g
                 acc = muladd.(g, muladd.(K[i+1, j] .+ K[i, j+1], da, K[i, j] .* db), acc)
+                t = α .* g
+                En[i+1] = t .+ pend
+                pend = β .* g
+                R = R .+ (Eo[i] .+ t)
+                g = Kn[i] .+ R             # K̄[i, j+1]; at i = 1 a boundary, unused
+                Kc[i] = g
                 i -= 1
             end
             Gb[p] = jj == r ? acc .* s : muladd.(acc, s, Gb[p])
         end
-        cb[1] = pend                       # boundary: its cotangent is unused
+        En[1] = pend
     end
-    return cb, nb
+    return (Kc, Kn, En, Eo)
 end
 
 # Cotangents of the sources from the cell column cotangent Gb, linear kernel.
@@ -338,9 +390,11 @@ function _lane_group_backward!(X̄, Ȳ, ws, X, Y, w, b0::Int, n::Int, λ::Int,
     r = 1 << λ
     s = one(T) / T(4)^λ
     fill!(x̄s, zero(V)); fill!(ȳs, zero(V))
-    nb, cb = ws.prev, ws.cur
-    fill!(nb, zero(V))
-    nb[end] = V(ntuple(l -> l <= n ? T(w[b0+l]) : zero(T), Val(L)))
+    # K̄ past the last grid column is zero; the output cotangent enters as the
+    # increment of the last node
+    fill!(ws.prev, zero(V)); fill!(ws.Eo, zero(V))
+    ws.Eo[end] = V(ntuple(l -> l <= n ? T(w[b0+l]) : zero(T), Val(L)))
+    bufs = (ws.prev, ws.cur, ws.Eo, ws.En)
     dist = κ isa _DistanceKernel
     if dist
         _lane_points!(Pn, xs, ys, nY + 1, κ)
@@ -350,12 +404,12 @@ function _lane_group_backward!(X̄, Ȳ, ws, X, Y, w, b0::Int, n::Int, λ::Int,
         if dist
             # Pc filled by the first refined column, read by the others
             @inbounds Pc[end] = _kfun.((κ,), _lane_d2(xs, ys, lastindex(Pc), q))
-            nb, cb = _lane_column_adjoint!(nb, cb, Gb, K,
-                                           _PointCells{:down}(xs, ys, q, Pc, Pn, κ),
-                                           _PointCells{:none}(xs, ys, q, Pc, Pn, κ), q, r, s)
+            bufs = _lane_column_adjoint!(bufs, Gb, K,
+                                         _PointCells{:down}(xs, ys, q, Pc, Pn, κ),
+                                         _PointCells{:none}(xs, ys, q, Pc, Pn, κ), q, r, s)
         else
             cells = _LinearCells(xs, ys, q)
-            nb, cb = _lane_column_adjoint!(nb, cb, Gb, K, cells, cells, q, r, s)
+            bufs = _lane_column_adjoint!(bufs, Gb, K, cells, cells, q, r, s)
         end
         if dist
             # adjoint of the second difference over the cells of column q

@@ -77,8 +77,9 @@ and any rules it adds to [metadoc.md](metadoc.md).
   it: Reactant supporting custom adjoints for kernels.
 
 - **Float32 accuracy comes from the order of operations, not from wider
-  accumulators.** The PDE kernel, on the CPU and the GPU, runs its
-  recurrence and its adjoint in increment form. Each cell adds a small
+  accumulators.** The PDE kernel, on the CPU (single pair, Gram and
+  batched pairs) and the GPU, runs its recurrence and its adjoint in
+  increment form. Each cell adds a small
   increment to a carried difference of two neighbouring grid values, so a
   grid value is rounded once per cell, and the coefficients A, B are never
   rounded near 1. Rounding them there loses most of the digits of a small
@@ -94,16 +95,25 @@ and any rules it adds to [metadoc.md](metadoc.md).
   4e-7; the GPU Gram from 3.5e-6 to 1.4e-7, and with refinement from 1e-4
   to 1e-6; kernel gradients alike. pySigLib reaches the same on the same
   inputs. The `sig` gradient at N = 200, d = 3, m = 6 went from 2.5e-6 to
-  8e-7 (pySigLib 7e-7). The CPU kernel also got about twice as fast, since
-  the carried form has a shorter dependency chain per cell.
+  8e-7 (pySigLib 7e-7). The batched `sig_kernel` (16 pairs) from 4.7e-3
+  (N = 1000) and 1.1e-3 (dyadic order 2) to 1e-6 and 5e-7, level with the
+  single-pair code. The single-pair CPU kernel also got about twice as fast,
+  since the carried form has a shorter dependency chain per cell. The
+  batched one, already one fused multiply-add per cell, kept its speed at
+  dyadic order 0 (Float32 forward +6%), lost 37% of its Float32 forward at
+  order 2 (still 5x faster than pySigLib's batched kernel there) and got
+  10-20% faster gradients. With refinement its sweeps that reuse a column's
+  coefficients carry R A as R a + R δ, a rounded and δ = A − a exact, the
+  small R δ one row late, which keeps one fused multiply-add on the chain
+  without the rounding of A.
   Rejected: accumulating in Float64. It was not the cause. Rebuilding the
   signature by reversibility costs nothing over storing every state, a
   Float64 sum of the cotangent gains nothing over the per-level sums, and
   the PDE error came from the recurrence's own rounding, which only running
   the whole sweep in Float64 would remove, at Float64 speed. Also rejected:
-  a carry with one fused multiply-add on its dependency chain, about 20%
-  faster on one pair, 2.5 times less accurate with refinement, because it
-  rounds A near 1 again. What is left: the cotangent stored in Float32 over
+  a carry with one fused multiply-add on its dependency chain and A rounded,
+  about 20% faster on one pair, 2.5 times less accurate with refinement,
+  because it rounds A near 1 again. What is left: the cotangent stored in Float32 over
   long paths, about 1e-6 to 3e-6 at N = 1000 to 10000, which pySigLib shares.
   What would change it: a use that needs more than that from Float32, which
   would take compensated sums at some cost in speed.

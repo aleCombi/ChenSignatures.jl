@@ -133,6 +133,31 @@ using Test
         @test sig_kernel(zeros(3, 2, 0), zeros(4, 2, 0); threaded=thr) == Float64[]
     end
 
+    # The batched sweeps have their own copy of the recurrence: in Float32 they must
+    # stay as close to Float64 as the single-pair code (both used to be off by ~1e-3
+    # at dyadic order 2).
+    @testset "batched and single-pair agree in Float32 (λ=$λ, $(nameof(typeof(κ))))" for
+            λ in (0, 2), κ in (LinearKernel(), RBFKernel(0.5))
+        relerr(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
+        B = 5
+        X = Float32.(cumsum(randn(100, 3, B) ./ 10; dims=1))
+        Y = Float32.(cumsum(randn(100, 3, B) ./ 10; dims=1))
+        X64, Y64 = Float64.(X), Float64.(Y)
+        kw = (dyadic_order=λ, static_kernel=κ)
+        kb = sig_kernel(X, Y; kw...)
+        ks = [sig_kernel(X[:, :, b], Y[:, :, b]; kw...) for b in 1:B]
+        k64 = sig_kernel(X64, Y64; kw...)
+        @test kb isa Vector{Float32}
+        @test relerr(kb, k64) < 1e-5
+        @test relerr(kb, ks) < 1e-5
+        w = randn(Float32, B)
+        gb = Zygote.gradient((A, C) -> sum(w .* sig_kernel(A, C; kw...)), X, Y)
+        gs = Zygote.gradient((A, C) -> sum(w[b] * sig_kernel(A[:, :, b], C[:, :, b]; kw...) for b in 1:B), X, Y)
+        g64 = Zygote.gradient((A, C) -> sum(w .* sig_kernel(A, C; kw...)), X64, Y64)
+        @test relerr(vcat(vec.(gb)...), vcat(vec.(g64)...)) < 1e-5
+        @test relerr(vcat(vec.(gb)...), vcat(vec.(gs)...)) < 1e-5
+    end
+
     @testset "batched kernel: invalid input" begin
         @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 5))
         @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 5), 3)
