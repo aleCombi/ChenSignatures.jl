@@ -42,6 +42,19 @@ end
         end
     end
 
+    @testset "lanes match per-path (D=$D, M=$M, B=$B, $T)" for (D, M, B, T) in [
+            (1, 2, 4, Float64), (2, 5, 9, Float64), (5, 4, 6, Float64), (10, 2, 5, Float64),
+            (3, 1, 8, Float64), (4, 3, 19, Float32), (2, 6, 8, Float32)]
+        # B mixes full lane groups with remainders, filled lanes and per-path tails
+        P = randn(T, 9, D, B) ./ 2
+        Y = sig(P, M; threaded=false)
+        Ȳ = randn(T, size(Y))
+        X̄ = CS._sig_vjp_batch(P, Val(D), Val(M), Y, Ȳ, false)
+        for b in 1:B
+            @test X̄[:, :, b] ≈ CS._sig_vjp(P[:, :, b], Val(D), Val(M), Y[:, b], Ȳ[:, b]) rtol = 10eps(T)^(3/4)
+        end
+    end
+
     @testset "Float32" begin
         p = randn(50, 3)
         y = randn(120)
@@ -56,7 +69,8 @@ end
         @test back(ZeroTangent())[2] isa ZeroTangent
     end
 
-    @testset "rewinding returns to the unit tensor" begin
+    @testset "rewinding returns to the unit tensor below the top level" begin
+        # the top level is never read by the reverse pass, so it is not rewound
         N, D, M = 5_000, 4, 5
         p = randn(N, D)
         S = CS.Tensor{Float64,D,M}()
@@ -65,7 +79,7 @@ end
         ws = CS.SigBackwardWorkspace{Float64,D,M}()
         CS.sig_pullback!(zeros(N, D), p, S, G, ws)
         S.coeffs[S.offsets[1] + 1] -= 1
-        @test maximum(abs, S.coeffs) < 1e-8
+        @test maximum(abs, @view S.coeffs[1:S.offsets[M+1]]) < 1e-8
     end
 
     @testset "sig_pullback! does not allocate" begin
