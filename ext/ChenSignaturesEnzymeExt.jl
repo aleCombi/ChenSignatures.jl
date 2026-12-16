@@ -49,6 +49,7 @@ for (F, argtypes) in [
         (:logsig, (_Mat, BasisCache)),
         (:logsig, (_Arr3, BasisCache)),
         (:sig_kernel, (_Mat, _Mat)),
+        (:sig_kernel, (_Arr3, _Arr3)),
         (:sig_gram, (_Arr3, _Arr3)),
         (:sig_gram, (_Arr3,)),
     ]

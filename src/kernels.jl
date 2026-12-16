@@ -293,6 +293,47 @@ function sig_kernel(x::AbstractMatrix, y::AbstractMatrix, m::Int)
 end
 
 """
+    sig_kernel(X, Y; dyadic_order=0, static_kernel=LinearKernel(), threaded=true) -> Vector
+    sig_kernel(X, Y, m; threaded=true) -> Vector
+
+Signature kernels of a batch of pairs, `k[b] = sig_kernel(X[:, :, b], Y[:, :, b])`, for
+paths stored as `N × d × B` and `M × d × B` arrays (`N`, `M` may differ, `B` may not).
+Keywords as in the two-path method above. The PDE kernels of several pairs are solved
+together in SIMD lanes, which is several times faster than a loop over pairs; pairs
+are spread over threads. For the kernel of every `X` path with every `Y` path, see
+[`sig_gram`](@ref).
+
+Differentiable (ChainRules) in `X` and `Y`.
+
+# Example
+```julia
+X, Y = randn(50, 3, 32), randn(40, 3, 32)
+sig_kernel(X, Y)                          # 32-vector
+sig_kernel(X, Y; static_kernel=RBFKernel(0.5), dyadic_order=1)
+```
+"""
+function sig_kernel(X::AbstractArray{<:Any,3}, Y::AbstractArray{<:Any,3};
+                    dyadic_order::Int=0, static_kernel::StaticKernel=LinearKernel(),
+                    threaded::Bool=true)
+    _check_kernel_args(size(X, 2), size(Y, 2), dyadic_order)
+    _check_batch_pairs(size(X, 3), size(Y, 3))
+    return _batch_kernel_forward(X, Y, dyadic_order, static_kernel, threaded)
+end
+
+function sig_kernel(X::AbstractArray{<:Any,3}, Y::AbstractArray{<:Any,3}, m::Int;
+                    threaded::Bool=true)
+    _check_kernel_args(size(X, 2), size(Y, 2), 0)
+    _check_batch_pairs(size(X, 3), size(Y, 3))
+    SX = sig(X, m; threaded=threaded); SY = sig(Y, m; threaded=threaded)
+    return 1 .+ vec(sum(SX .* SY; dims=1))
+end
+
+function _check_batch_pairs(bx::Int, by::Int)
+    bx == by || throw(ArgumentError("X and Y must hold the same number of paths, got $bx and $by"))
+    return nothing
+end
+
+"""
     sig_gram(X, Y; dyadic_order=0, static_kernel=LinearKernel(), threaded=true) -> Matrix
     sig_gram(X; dyadic_order=0, static_kernel=LinearKernel(), threaded=true) -> Matrix
     sig_gram(X, Y, m; threaded=true) -> Matrix

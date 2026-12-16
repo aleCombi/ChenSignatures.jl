@@ -13,6 +13,7 @@ using Base: IEEEFloat
 @from_rrule DefaultCtx Tuple{typeof(logsig), Array{P,2}, BasisCache} where {P<:IEEEFloat} true
 @from_rrule DefaultCtx Tuple{typeof(logsig), Array{P,3}, BasisCache} where {P<:IEEEFloat} true
 @from_rrule DefaultCtx Tuple{typeof(sig_kernel), Array{P,2}, Array{P,2}} where {P<:IEEEFloat} true
+@from_rrule DefaultCtx Tuple{typeof(sig_kernel), Array{P,3}, Array{P,3}} where {P<:IEEEFloat} true
 @from_rrule DefaultCtx Tuple{typeof(sig_gram), Array{P,3}, Array{P,3}} where {P<:IEEEFloat} true
 @from_rrule DefaultCtx Tuple{typeof(sig_gram), Array{P,3}} where {P<:IEEEFloat} true
 

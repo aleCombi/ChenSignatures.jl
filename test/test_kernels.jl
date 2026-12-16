@@ -102,6 +102,46 @@ using Test
         @test Zygote.gradient(fs, X)[1] ≈ ForwardDiff.gradient(fs, X) rtol=1e-10
     end
 
+    @testset "batched kernels equal pairwise kernels (threaded=$thr)" for thr in (true, false)
+        # B = 21 leaves a partly filled lane group; N < M and N > M sweep either path
+        for (N, M, B) in ((9, 6, 21), (5, 11, 3), (1, 4, 2)), λ in (0, 2),
+            κ in (LinearKernel(), RBFKernel(0.6))
+            X, Y = walk(N, 2, B), walk(M, 2, B)
+            @test sig_kernel(X, Y; dyadic_order=λ, static_kernel=κ, threaded=thr) ≈
+                  [sig_kernel(X[:, :, b], Y[:, :, b]; dyadic_order=λ, static_kernel=κ)
+                   for b in 1:B] rtol=1e-12
+        end
+        X, Y = walk(7, 3, 5), walk(6, 3, 5)
+        @test sig_kernel(X, Y, 4; threaded=thr) ≈ [sig_kernel(X[:, :, b], Y[:, :, b], 4) for b in 1:5]
+        @test sig_kernel(Float32.(X), Float32.(Y); threaded=thr) ≈ sig_kernel(X, Y) rtol=1e-5
+        @test sig_kernel(X, Y; threaded=thr) isa Vector{Float64}
+        @test sig_kernel(zeros(3, 2, 0), zeros(4, 2, 0); threaded=thr) == Float64[]
+    end
+
+    @testset "batched kernel: invalid input" begin
+        @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 5))
+        @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 5), 3)
+        @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 3, 4))
+        @test_throws ArgumentError sig_kernel(randn(3, 2, 4), randn(3, 2, 4); dyadic_order=-1)
+    end
+
+    @testset "batched kernel gradients match ForwardDiff (threaded=$thr)" for thr in (true, false)
+        for (N, M, B) in ((7, 5, 19), (4, 8, 3)), λ in (0, 1),
+            κ in (LinearKernel(), RBFKernel(0.5))
+            X, Y = walk(N, 2, B), walk(M, 2, B)
+            w = randn(B)
+            f(A, C) = sum(w .* sig_kernel(A, C; dyadic_order=λ, static_kernel=κ, threaded=thr))
+            gX, gY = Zygote.gradient(f, X, Y)
+            @test gX ≈ ForwardDiff.gradient(A -> f(A, Y), X) rtol=1e-10
+            @test gY ≈ ForwardDiff.gradient(C -> f(X, C), Y) rtol=1e-10
+        end
+        X, Y = walk(6, 2, 4), walk(5, 2, 4)
+        ft(A) = sum(abs2, sig_kernel(A, Y, 3; threaded=thr))
+        @test Zygote.gradient(ft, X)[1] ≈ ForwardDiff.gradient(ft, X) rtol=1e-10
+        _, back = Zygote.pullback(A -> sig_kernel(A, Y; threaded=thr), X)
+        @test iszero(back(zeros(4))[1])
+    end
+
     @testset "kernel ridge on a Gram matrix" begin
         X = walk(12, 2, 30)
         K = sig_gram(X; dyadic_order=1)

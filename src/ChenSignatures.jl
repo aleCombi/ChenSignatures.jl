@@ -16,6 +16,7 @@ include("logsig.jl")
 include("words.jl")
 include("augmentations.jl")
 include("kernels.jl")
+include("kernel_batch.jl")
 
 using ChainRulesCore
 include("chain_rules.jl")

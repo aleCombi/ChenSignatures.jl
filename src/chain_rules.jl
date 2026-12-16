@@ -81,6 +81,21 @@ function ChainRulesCore.rrule(::typeof(sig_kernel), x::AbstractMatrix, y::Abstra
     return k, sig_kernel_pullback
 end
 
+function ChainRulesCore.rrule(::typeof(sig_kernel), X::AbstractArray{<:Any,3},
+                              Y::AbstractArray{<:Any,3}; dyadic_order::Int=0,
+                              static_kernel::StaticKernel=LinearKernel(), threaded::Bool=true)
+    k = sig_kernel(X, Y; dyadic_order=dyadic_order, static_kernel=static_kernel,
+                   threaded=threaded)
+    function sig_kernel_batch_pullback(k̄_raw)
+        k̄ = ChainRulesCore.unthunk(k̄_raw)
+        k̄ isa ChainRulesCore.AbstractZero && return (NoTangent(), ZeroTangent(), ZeroTangent())
+        X̄, Ȳ = _batch_kernel_vjp(_dense(X), _dense(Y), k̄, dyadic_order, static_kernel,
+                                  threaded)
+        return (NoTangent(), X̄, Ȳ)
+    end
+    return k, sig_kernel_batch_pullback
+end
+
 function ChainRulesCore.rrule(::typeof(sig_gram), X::AbstractArray{<:Any,3},
                               Y::AbstractArray{<:Any,3}; dyadic_order::Int=0,
                               static_kernel::StaticKernel=LinearKernel(), threaded::Bool=true)

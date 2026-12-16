@@ -16,6 +16,7 @@ using Test
     walk(n, d, b...) = 0.3 .* cumsum(randn(n, d, b...); dims=1)
     x, y = walk(8, 3), walk(6, 3)
     X, Y = walk(8, 3, 5), walk(6, 3, 4)
+    Yp = walk(6, 3, 5)    # a partner for each path of X
     b = prepare(3, 4)
     κ = RBFKernel(0.5)
 
@@ -30,6 +31,10 @@ using Test
         ("sig_kernel", a -> sig_kernel(a, y), x),
         ("sig_kernel λ=1 RBF", a -> sig_kernel(a, y; dyadic_order=1, static_kernel=κ), x),
         ("sig_kernel truncated", a -> sig_kernel(a, y, 4), x),
+        ("sig_kernel batch", A -> sum(abs2, sig_kernel(A, Yp; dyadic_order=1)), X),
+        ("sig_kernel batch RBF unthreaded",
+         A -> sum(abs2, sig_kernel(A, Yp; static_kernel=κ, threaded=false)), X),
+        ("sig_kernel batch truncated", A -> sum(abs2, sig_kernel(A, Yp, 3)), X),
         ("sig_gram", A -> sum(abs2, sig_gram(A, Y; dyadic_order=1)), X),
         ("sig_gram RBF", A -> sum(abs2, sig_gram(A, Y; static_kernel=κ)), X),
         ("sig_gram symmetric", A -> sum(abs2, sig_gram(A)), X),
