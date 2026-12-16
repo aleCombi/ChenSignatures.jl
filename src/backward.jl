@@ -262,7 +262,10 @@ function _sig_vjp_batch(paths::AbstractArray{T,3}, ::Val{D}, ::Val{M},
                         threaded::Bool) where {T,D,M}
     N, _, B = size(paths)
     X̄ = zeros(T, N, D, B)
-    if threaded
+    W = M >= 2 ? _lane_plan(T, D, B, threaded) : 0
+    if W > 0
+        _sig_vjp_batch_lanes!(X̄, paths, Y, Ybar, Val(D), Val(M), Val(W), threaded)
+    elseif threaded
         Threads.@threads for b in 1:B
             # `local` matters: the serial branch below also binds S, G, ws in
             # the function scope, and without it every task would share them.
@@ -278,6 +281,41 @@ function _sig_vjp_batch(paths::AbstractArray{T,3}, ::Val{D}, ::Val{M},
         for b in 1:B
             _sig_vjp!(@view(X̄[:, :, b]), @view(paths[:, :, b]),
                       @view(Y[:, b]), @view(Ybar[:, b]), S, G, ws)
+        end
+    end
+    return X̄
+end
+
+# The batched reverse pass through the lanes (sig_lanes.jl), split like the
+# forward `_sig_batch_lanes!`: full chunks of W paths in lanes, a remainder of
+# fewer than W/2 paths one at a time.
+function _sig_vjp_batch_lanes!(X̄::AbstractArray{T,3}, X::AbstractArray{T,3},
+                               Y::AbstractMatrix, Ȳ::AbstractMatrix, ::Val{D}, ::Val{M},
+                               ::Val{W}, threaded::Bool) where {T,D,M,W}
+    B = size(X, 3)
+    nfull, r = divrem(B, W)
+    nchunks = nfull + (2r >= W)
+    work = function (tid, ntask)
+        ws = _BackLanes{SVector{W,T}}(D, M)
+        for c in tid:ntask:nchunks
+            b0 = (c - 1) * W
+            _sig_vjp_lanes!(X̄, X, Y, Ȳ, b0, min(W, B - b0), Val(D), Val(M), Val(W), ws)
+        end
+        if nchunks == nfull && r > 0
+            S = Tensor{T,D,M}(); G = Tensor{T,D,M}(); sws = SigBackwardWorkspace{T,D,M}()
+            for i in (nfull * W + tid):ntask:B
+                _sig_vjp!(@view(X̄[:, :, i]), @view(X[:, :, i]),
+                          @view(Y[:, i]), @view(Ȳ[:, i]), S, G, sws)
+            end
+        end
+        return nothing
+    end
+    ntask = threaded ? min(Threads.nthreads(), max(nchunks, 1)) : 1
+    if ntask == 1
+        work(1, 1)
+    else
+        @sync for t in 1:ntask
+            Threads.@spawn work(t, ntask)
         end
     end
     return X̄
