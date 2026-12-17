@@ -22,7 +22,8 @@ The signature of one linear segment with increment ``z`` is the truncated expone
 ```
 
 Read this as a polynomial in ``z``, where "multiply by ``z``" always means appending ``z``
-on the right. Horner's rule factors out one ``\otimes z`` at a time:
+on the right. Horner's rule factors out one ``\otimes z`` at a time, as Signatory does
+(Kidger and Lyons, 2021, Section 4.1):
 
 ```math
 (S \otimes \exp z)_k = S_k + \Big( S_{k-1} + \Big( S_{k-2} + \Big( \cdots
@@ -71,7 +72,8 @@ S_{j-1} = S_j \otimes \exp(-z_j) = \Phi_{-z_j}(S_j),
 ```
 
 the same Horner update with ``-z``. Walking backwards from ``S_n``, each earlier signature
-is rebuilt just in time. Only one signature and one cotangent are alive at once, so memory
+is rebuilt just in time. This is Reizenstein's method (thesis, 2019, Section 4.9.3), also
+used by Signatory and pySigLib. Only one signature and one cotangent are alive at once, so memory
 is ``O(D^M)``, independent of ``N``.
 
 ### Transposing the Horner chain
@@ -133,7 +135,8 @@ the longest proper Lyndon suffix), the Lyndon basis element is the bracket
 ``P_w = [P_u, P_v] = P_u P_v - P_v P_u``, with ``P_a = a`` for letters.
 ``P_w`` equals ``w`` plus lexicographically larger words of the same length, so the
 matrix ``L_{uw}`` (the coefficient of the Lyndon word ``u`` in ``P_w``) is unit lower
-triangular. If ``u`` are the coefficients of ``\log S`` at the Lyndon words
+triangular (Reutenauer, 1993), the system iisignature solves too (Reizenstein and Graham,
+2020, Section 5.1). If ``u`` are the coefficients of ``\log S`` at the Lyndon words
 (`coords=:words`) and ``\ell`` its Lyndon-basis coordinates (`coords=:lyndon`), then
 ``u = L \ell``.
 
@@ -174,8 +177,10 @@ times, ``K(s, t) = \langle S(x)_{[0,s]}, S(y)_{[0,t]} \rangle`` solves the Gours
 
 For piecewise-linear paths ``\langle \dot x, \dot y \rangle`` is constant on each cell
 of the grid of path points, equal to ``c = \langle \Delta x_p, \Delta y_q \rangle``.
-Each increment is split into ``2^\lambda`` pieces (`dyadic_order` ``= \lambda``), so a
-refined cell carries ``c / 4^\lambda``, and the explicit second-order scheme is
+Each increment is split into ``2^\lambda`` pieces (`dyadic_order` ``= \lambda``), the
+refinement of Salvi et al., so a refined cell carries ``c / 4^\lambda``, and the explicit
+second-order scheme, as written by Shmelev and Salvi (2025, eq. 1) after Day (1966) and
+Wazwaz (1993), is
 
 ```math
 K_{i+1,j+1} = (K_{i+1,j} + K_{i,j+1}) \Big(1 + \frac{c}{2} + \frac{c^2}{12}\Big)
@@ -187,7 +192,7 @@ products plus ``O(N M 4^\lambda)`` for the grid, independent of any truncation l
 
 **Static kernels.** With a kernel ``\kappa`` on points in place of the dot product
 (`static_kernel`, e.g. [`RBFKernel`](@ref)), the PDE is that of the paths lifted into
-the feature space of ``\kappa``, and a cell carries the second difference of ``\kappa``
+the feature space of ``\kappa`` (Király and Oberhauser, 2019), and a cell carries the second difference of ``\kappa``
 over its corners,
 
 ```math
@@ -230,7 +235,9 @@ pass likewise sums each level's contribution to an increment's cotangent on its 
 before adding them up: the `sig` gradient at ``N = 200``, ``d = 3``, ``m = 6`` is off by
 ``8 \times 10^{-7}`` (pySigLib ``7 \times 10^{-7}``).
 
-**Gradient.** The adjoint runs the recurrence backwards over the stored grid: each cell
+**Gradient.** The adjoint runs the recurrence backwards over the stored grid, exact for
+the discrete scheme rather than an adjoint PDE, as in pySigLib (Shmelev and Salvi, 2025,
+Section 3.4): each cell
 sends ``\bar K_{i+1,j+1}`` times the coefficients to its three predecessors, and
 ``\bar K_{i+1,j+1} \, \partial K_{i+1,j+1} / \partial c`` to the cell's inner product
 ``\bar c``. Then ``\overline{\Delta x} = \bar C \, \Delta Y`` and
@@ -239,3 +246,5 @@ sends ``\bar K_{i+1,j+1}`` times the coefficients to its three predecessors, and
 The truncated kernel `sig_kernel(x, y, m)` is ``1 + \langle \text{sig}(x, m), \text{sig}(y, m) \rangle``,
 and `sig_gram(X, Y, m)` is one matrix product of batched signatures; their gradients
 come from the rules for [`sig`](@ref).
+
+The works cited here are listed in full under [References](index.md#References).

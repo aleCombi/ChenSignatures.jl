@@ -115,3 +115,9 @@ and any rules it adds to [metadoc.md](metadoc.md).
 2. A new handwritten adjoint ships with a benchmark or test showing it beats
    generic AD, a finite-difference test, and entries in the Enzyme and
    Mooncake extensions.
+3. Credit is given where it is used. The README credits, with citations,
+   the methods this package implements and the libraries it took them or
+   its inspiration from. The benchmarks page credits every library it
+   benchmarks, with a link and the paper that library asks to be cited. A
+   commit that adopts a method from someone else's work, or adds a library
+   to the comparison, adds its credit in the same commit.

@@ -5,6 +5,22 @@ wrapper, run every week and on each release against their latest versions. The
 page below is the latest run, whichever version of these docs you are reading.
 It opens on its own at [/benchmarks/](https://aleCombi.github.io/ChenSignatures.jl/benchmarks/).
 
+The libraries compared, each with the paper it asks to be cited:
+
+- [**pySigLib**](https://github.com/daniil-shmelev/pySigLib): D. Shmelev, C. Salvi,
+  "pySigLib: Fast Signature-Based Computations on CPU and GPU", 2025.
+  [arXiv:2509.10613](https://arxiv.org/abs/2509.10613)
+- [**iisignature**](https://github.com/bottler/iisignature): J. Reizenstein,
+  B. Graham, "Algorithm 1004: The iisignature Library: Efficient Calculation of
+  Iterated-Integral Signatures and Log Signatures", *ACM Transactions on
+  Mathematical Software* 46(1), 2020. [doi:10.1145/3371237](https://doi.org/10.1145/3371237)
+- [**sigkernel**](https://github.com/crispitagorico/sigkernel): C. Salvi, T. Cass,
+  J. Foster, T. Lyons, W. Yang, "The Signature Kernel Is the Solution of a Goursat
+  PDE", *SIAM Journal on Mathematics of Data Science* 3(3), 2021.
+  [doi:10.1137/20M1366794](https://doi.org/10.1137/20M1366794)
+- [**chen-signatures**](https://pypi.org/project/chen-signatures/): this package's
+  own Python wrapper.
+
 ```@raw html
 <style>
 #benchmarks { width: 100%; min-height: 80vh; border: 0; }

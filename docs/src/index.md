@@ -246,9 +246,26 @@ the gradient stores the PDE grid, `(n+1)(m+1)` values per pair.
 
 ## References
 
-**Path Signatures and Rough Path Theory:**
-- K.T. Chen (1957). "Integration of paths, geometric invariants and a generalized Baker-Hausdorff formula."
-- T. Lyons, M. Caruana, T. Lévy (2007). "Differential equations driven by rough paths." Lecture Notes in Mathematics, Springer.
+The methods this package implements, and where they come from; the
+[README](https://github.com/aleCombi/ChenSignatures.jl#credits) credits them too.
+It started from iisignature, the first library it learned from.
 
-**Lyndon Basis:**
-- C. Reutenauer (1993). "Free Lie Algebras." Oxford University Press.
+**Signatures and rough paths**
+- K.-T. Chen (1957). "Integration of paths, geometric invariants and a generalized Baker-Hausdorff formula." *Annals of Mathematics* 65(1). [doi:10.2307/1969671](https://doi.org/10.2307/1969671). Chen's identity.
+- T. Lyons, M. Caruana, T. Lévy (2007). *Differential Equations Driven by Rough Paths.* Lecture Notes in Mathematics 1908, Springer. [doi:10.1007/978-3-540-71285-5](https://doi.org/10.1007/978-3-540-71285-5)
+
+**Computing signatures and log-signatures**
+- P. Kidger, T. Lyons (2021). "Signatory: differentiable computations of the signature and logsignature transforms, on both CPU and GPU." ICLR 2021. [arXiv:2001.00706](https://arxiv.org/abs/2001.00706). Horner's scheme, Section 4.1.
+- J. F. Reizenstein (2019). "Iterated-integral signatures in machine learning." PhD thesis, University of Warwick. [wrap.warwick.ac.uk/131162](http://wrap.warwick.ac.uk/131162). The reversible backward pass, Section 4.9.3.
+- J. F. Reizenstein, B. Graham (2020). "Algorithm 1004: The Iisignature Library: Efficient Calculation of Iterated-Integral Signatures and Log Signatures." *ACM Transactions on Mathematical Software* 46(1). [doi:10.1145/3371237](https://doi.org/10.1145/3371237). Log-signatures in the Lyndon basis, Section 5.1.
+- C. Reutenauer (1993). *Free Lie Algebras.* Oxford University Press. The Lyndon basis.
+
+**Signature kernels**
+- C. Salvi, T. Cass, J. Foster, T. Lyons, W. Yang (2021). "The Signature Kernel Is the Solution of a Goursat PDE." *SIAM Journal on Mathematics of Data Science* 3(3). [doi:10.1137/20M1366794](https://doi.org/10.1137/20M1366794). The PDE and its dyadic refinement.
+- D. Shmelev, C. Salvi (2025). "pySigLib: Fast Signature-Based Computations on CPU and GPU." [arXiv:2509.10613](https://arxiv.org/abs/2509.10613). The second-order scheme (Section 3.1) and backpropagation through it (Section 3.4).
+- J. T. Day (1966). "A Runge-Kutta method for the numerical solution of the Goursat problem in hyperbolic partial differential equations." *The Computer Journal* 9(1).
+- A.-M. Wazwaz (1993). "On the numerical solution of the Goursat problem." *Applied Mathematics and Computation* 59(1).
+- F. J. Király, H. Oberhauser (2019). "Kernels for Sequentially Ordered Data." *Journal of Machine Learning Research* 20(31). [jmlr.org/papers/v20/16-314](http://jmlr.org/papers/v20/16-314.html). Static kernels.
+
+**Path transforms**
+- L. G. Gyurkó, T. Lyons, M. Kontkowski, J. Field (2013). "Extracting information from the signature of a financial data stream." [arXiv:1307.7244](https://arxiv.org/abs/1307.7244). The lead-lag transform.

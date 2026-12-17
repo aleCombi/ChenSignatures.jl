@@ -82,6 +82,56 @@ cd python && uv sync --extra all && uv run pytest -m "not slow"  # Python tests
 Benchmarks against the other signature libraries, and the regression suite
 across revisions: see [`benchmark/`](./benchmark).
 
+## Credits
+
+This package started from [iisignature](https://github.com/bottler/iisignature)
+(Reizenstein and Graham), the first library it learned from. The methods it
+implements come from these works:
+
+- **Chen's identity**, gluing a path's signature together one segment at a
+  time: Chen [1].
+- **Horner's scheme** for multiplying by a segment's exponential without
+  forming it: Signatory, Kidger and Lyons [2], Section 4.1.
+- **The reversible backward pass**, rebuilding earlier signatures from later
+  ones instead of storing them: Reizenstein [3], Section 4.9.3, also used by
+  Signatory [2] and pySigLib [6].
+- **Log-signatures in the Lyndon basis**, a tensor logarithm followed by a
+  triangular solve: Reutenauer [4] and iisignature [5], Section 5.1.
+- **The signature kernel as the solution of a Goursat PDE**, solved on a
+  dyadically refined grid: Salvi, Cass, Foster, Lyons and Yang [7].
+- **The second-order scheme for that PDE**, and backpropagation through the
+  scheme itself rather than through an adjoint PDE: pySigLib, Shmelev and
+  Salvi [6], Sections 3.1 and 3.4, and the sigkernel library.
+- **Signature kernels over a static kernel** such as the RBF kernel: Király
+  and Oberhauser [8].
+- **The lead-lag transform**: Gyurkó, Lyons, Kontkowski and Field [9].
+
+1. K.-T. Chen, "Integration of paths, geometric invariants and a generalized
+   Baker-Hausdorff formula", *Annals of Mathematics* 65(1), 1957.
+   [doi:10.2307/1969671](https://doi.org/10.2307/1969671)
+2. P. Kidger, T. Lyons, "Signatory: differentiable computations of the
+   signature and logsignature transforms, on both CPU and GPU", ICLR 2021.
+   [arXiv:2001.00706](https://arxiv.org/abs/2001.00706)
+3. J. F. Reizenstein, "Iterated-integral signatures in machine learning",
+   PhD thesis, University of Warwick, 2019.
+   [wrap.warwick.ac.uk/131162](http://wrap.warwick.ac.uk/131162)
+4. C. Reutenauer, *Free Lie Algebras*, Oxford University Press, 1993.
+5. J. F. Reizenstein, B. Graham, "Algorithm 1004: The Iisignature Library:
+   Efficient Calculation of Iterated-Integral Signatures and Log Signatures",
+   *ACM Transactions on Mathematical Software* 46(1), 2020.
+   [doi:10.1145/3371237](https://doi.org/10.1145/3371237)
+6. D. Shmelev, C. Salvi, "pySigLib: Fast Signature-Based Computations on CPU
+   and GPU", 2025. [arXiv:2509.10613](https://arxiv.org/abs/2509.10613)
+7. C. Salvi, T. Cass, J. Foster, T. Lyons, W. Yang, "The Signature Kernel Is
+   the Solution of a Goursat PDE", *SIAM Journal on Mathematics of Data
+   Science* 3(3), 2021. [doi:10.1137/20M1366794](https://doi.org/10.1137/20M1366794)
+8. F. J. Király, H. Oberhauser, "Kernels for Sequentially Ordered Data",
+   *Journal of Machine Learning Research* 20(31), 2019.
+   [jmlr.org/papers/v20/16-314](http://jmlr.org/papers/v20/16-314.html)
+9. L. G. Gyurkó, T. Lyons, M. Kontkowski, J. Field, "Extracting information
+   from the signature of a financial data stream", 2013.
+   [arXiv:1307.7244](https://arxiv.org/abs/1307.7244)
+
 ## Citation
 
 ```bibtex
