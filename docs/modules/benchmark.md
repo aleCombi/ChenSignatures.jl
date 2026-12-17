@@ -139,8 +139,11 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
 - **One thread per library.** Every adapter pins its library to the
   run's thread count (1 by default): Julia's threads and BLAS, torch,
   OpenMP, MKL; checked by CPU time over wall time, 1.00 for every library
-  (2026-12-15). Multithreaded and GPU comparisons are separate questions.
-  What would change it: a question about scaling with threads.
+  (2026-12-15). A manual run of the workflow may set another thread
+  count; its summary and artifact are kept, but only 1-thread runs join
+  the published history, so the page compares like with like. GPU
+  comparisons are a separate question. What would change it: a question
+  about scaling with threads that needs a published history.
 
 - **iisignature is built from source.** It has no Linux wheels; building
   it needs numpy at build time (declared in its adapter), a C++ compiler

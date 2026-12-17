@@ -13,6 +13,9 @@ on:
       suite:
         description: "Suite in benchmark/suites/"
         default: "comparison"
+      threads:
+        description: "Threads per library; only 1-thread runs are published"
+        default: "1"
 
 permissions:
   contents: read
@@ -25,6 +28,7 @@ jobs:
     timeout-minutes: 300
     env:
       SUITE: ${{ github.event.inputs.suite || 'comparison' }}
+      THREADS: ${{ github.event.inputs.threads || '1' }}
     outputs:
       ok: ${{ steps.report.outputs.ok }}
     steps:
@@ -71,7 +75,7 @@ jobs:
       - name: Run
         working-directory: benchmark/harness
         run: |
-          uv run --locked sigbench run ../suites/$SUITE.toml --threads 1 --no-times \
+          uv run --locked sigbench run ../suites/$SUITE.toml --threads "$THREADS" --no-times \
             --memory-limit 6G --total-memory-limit 12G --out ../results/run
 
       # The summary and the artifact are the published form, ratios only, also
@@ -107,7 +111,10 @@ jobs:
   # on the next docs build. The two may push at once, so the push retries.
   publish:
     needs: run
-    if: needs.run.outputs.ok == 'true' && (github.event.inputs.suite || 'comparison') == 'comparison'
+    if: >-
+      needs.run.outputs.ok == 'true' &&
+      (github.event.inputs.suite || 'comparison') == 'comparison' &&
+      (github.event.inputs.threads || '1') == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
