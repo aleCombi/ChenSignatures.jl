@@ -55,13 +55,14 @@ answer goes to design.md and the entry is deleted. -->
 - **Faster linear-kernel GPU backward.** The RBF backward scatters its
   adjoint contributions in shared memory instead of recomputing
   neighbouring coefficients; the same trick may speed up the linear one.
-- **`sig` at m=6.** pySigLib is 1.4x faster forward and 1.25x on the
-  gradient (N=1000, d=5, batch 32, 1 thread, laptop, 2026-12-16); every
-  other `sig` case of the comparison suite leads, by 1.05-4.4x forward and
-  1.1-5.5x on the gradient. At high levels pySigLib computes the top levels
-  as matrix products of prefix and suffix signatures (its "prefix-suffix"
-  method); our lane kernels stream the top level once per segment. The
-  same matrix-product form would apply to the reverse pass.
+- **`sig` against pySigLib in Float32.** With the Legendre moment scan
+  ([algorithm page](src/algorithm.md)), back to back on mains power
+  (2026-12-17, 32 paths, 1 thread, ms): Float64 is level or ahead
+  (d=5 m=6 forward 51 vs 53, gradient 127 vs 120; d=16 m=4 163 vs 165 and
+  373 vs 374), Float32 trails (d=5 m=6 30.5 vs 25 and 74 vs 55; d=16 m=4
+  82 vs 73 and 202 vs 178). Measured causes left: the moment scans run one
+  word at a time (interleaving words reached pySigLib's rate in a test),
+  and their OpenBLAS build is faster in single precision on these shapes.
 - **Our previous release in the comparison,** pinned by version, so the
   weekly run also shows a regression between releases.
 - **The last version that worked, for a library that breaks,** in the

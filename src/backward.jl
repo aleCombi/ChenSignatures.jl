@@ -256,6 +256,7 @@ end
 
 function _sig_vjp(path::AbstractMatrix{T}, ::Val{D}, ::Val{M},
                   y::AbstractVector, ybar::AbstractVector) where {T,D,M}
+    _leg_ok(T, D, M) && return _sig_leg_vjp_single(path, ybar, M)
     S = Tensor{T,D,M}()
     G = Tensor{T,D,M}()
     ws = SigBackwardWorkspace{T,D,M}()
@@ -269,7 +270,9 @@ function _sig_vjp_batch(paths::AbstractArray{T,3}, ::Val{D}, ::Val{M},
     N, _, B = size(paths)
     X̄ = zeros(T, N, D, B)
     W = M >= 2 ? _lane_plan(T, D, B, threaded) : 0
-    if W > 0
+    if _leg_vjp_ok(T, D, M, W)
+        _sig_leg_vjp_batch!(X̄, paths, Ybar, M, threaded)
+    elseif W > 0
         _sig_vjp_batch_lanes!(X̄, paths, Y, Ybar, Val(D), Val(M), Val(W), threaded)
     elseif threaded
         Threads.@threads for b in 1:B

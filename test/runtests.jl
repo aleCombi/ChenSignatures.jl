@@ -12,6 +12,7 @@ using ChenSignatures
     include("test_enzyme.jl")
     include("chain_rules.jl")
     include("test_backward.jl")
+    include("test_sig_legendre.jl")
     include("test_logsig.jl")
     include("test_words.jl")
     include("test_kernels.jl")

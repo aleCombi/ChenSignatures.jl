@@ -118,6 +118,79 @@ growing with ``N`` and the size of the increments. In practice it is small: rewi
 10 000-step path with unit-scale increments (``D = 4``, ``M = 5``) returns to the unit
 tensor within ``1.3 \cdot 10^{-10}``.
 
+## The Legendre moment scan
+
+The Horner update streams every top-level coefficient once per segment, so at large
+``D^M`` it is bound by memory traffic. For such shapes [`sig`](@ref) and its gradient
+instead compute levels ``a, \dots, M`` as a few matrix products over the segments.
+The method is pySigLib's (Shmelev and Salvi): it is in their library code (version
+4.2.0, `method="ps"`), not in their paper. The derivation below is ours.
+
+**Split at one letter.** Fix ``a = \lfloor M/2 \rfloor``. Inside segment ``i``, with
+increment ``v = z_i`` and ``s \in [0, 1]``, let ``P_h(s)`` and ``Q_u(s)`` be the
+signatures of the path before and after the point ``s``: polynomials in ``s``, with
+``P_{hc}' = v^c P_h`` and ``Q_{cu}' = -v^c Q_u``. Conditioning on the time of a word's
+``a``-th letter gives, exactly,
+
+```math
+S^w = \sum_i v_i^{w_a} \int_0^1 P_{w_1 \cdots w_{a-1}}(s) \, Q_{w_{a+1} \cdots w_k}(s) \, ds .
+```
+
+**Legendre expansion.** Expanding the integral of a product in shifted Legendre
+polynomials and integrating by parts ``r`` times (Rodrigues' formula) gives
+``\int_0^1 f g = \sum_r (2r+1) \big(\tfrac{r!}{(2r+1)!}\big)^2 E_r[f^{(r)}] \, E_r[g^{(r)}]``,
+where ``E_r`` is the mean under a ``\mathrm{Beta}(r+1, r+1)`` weight. Each derivative
+strips a letter next to ``w_a``, so
+
+```math
+S^w = \sum_i \sum_{r=0}^{\min(a-1, \, k-a)} \kappa_r \,
+  E_r\big[P_{w_1 \cdots w_{a-1-r}}\big]
+  \Big( \prod_{j=a-r}^{a+r} v_i^{w_j} \Big)
+  E_r\big[Q_{w_{a+r+1} \cdots w_k}\big], \qquad
+\kappa_r = \prod_{s=1}^{r} \frac{-1}{4(2s-1)(2s+1)} .
+```
+
+Mode ``r = 0`` is the segment's average prefix times its average suffix; modes
+``r \ge 1`` correct for the curvature of both inside the segment, and the sum ends
+because the polynomials have finite degree. The centre ``\prod v^{w_j}`` depends only
+on the multiset of its ``2r+1`` letters, so mode ``r`` needs
+``\binom{D+2r}{2r+1}`` centres, not ``D^{2r+1}``.
+
+**Moments by scans.** All the ``E_r[P_h]``, for every segment, follow from the shorter
+words: for ``w = g c' c``,
+
+```math
+E_0[P_w]_i = \sum_{j<i} v_j^c \, E_0[P_{g c'}]_j + \frac{v_i^c}{2} E_0[P_{g c'}]_i
+  - \frac{v_i^{c'} v_i^c}{12} E_1[P_g]_i , \qquad
+E_r[P_w] = E_{r-1}[P_w] - \frac{v^{c'} v^c \, E_{r+1}[P_g]}{4(2r+1)(2r+3)} ,
+```
+
+a prefix sum along the path and a recursion between modes, both from integrations by
+parts against the Beta weights; one-letter words average to the segment's midpoint.
+The suffixes are the mirror image, with sums running backwards.
+
+**The products.** For each mode ``r``, stacking ``E_r[P_h] \cdot \kappa_r \prod v``
+over (head word, centre multiset) as rows and ``E_r[Q_u]`` over every tail word of
+length ``0, \dots, M-a-r`` as columns, one matrix product over the segments serves all
+levels ``a, \dots, M`` at once. Each word then sums its entries over the modes. At
+``D = 5``, ``M = 6`` the products are ``125 \times 156``, ``175 \times 31`` and
+``126 \times 6``: about 25 700 multiply-adds per segment, as many as Horner, but at
+the speed of a matrix product. Levels below ``a`` are totals of the prefix scan.
+Segments are taken 128 at a time.
+
+**Gradient.** The cotangent of each word is spread back onto the entries of the
+products it was summed from; each product's adjoint is two products of the same size;
+then the adjoints of the centres and of the scans (prefix sums in the other direction)
+lead to the increments. Everything is recomputed from the path, and memory is a few
+hundred numbers per segment.
+
+**Where it is used.** Where it measured faster than the Horner code (Ryzen 7 4800HS,
+1 thread, OpenBLAS, ``N = 1000``, 32 paths): for ``M \ge 4`` and ``D^M \ge 512`` when
+paths are computed one at a time (one path, or a batch in Float64 with ``D > 10``: at
+``D = 16``, ``M = 4``, 1.8× forward, 2.7× reverse); with the SIMD lanes, forward from
+``D^M \ge 10^4`` (``D = 5``, ``M = 6``: 51 vs 81 ms) and reverse from ``D^M \ge 15\,000``
+in Float64 and ``50\,000`` in Float32. Below these the lanes are faster.
+
 ## Log-signatures
 
 [`logsig`](@ref) computes the signature ``S``, its tensor logarithm, and then the
