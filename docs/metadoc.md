@@ -19,6 +19,8 @@ bind coding agents only).
 | work with a decision behind it and no slot yet | [todo.md](todo.md), *Later* |
 | the plan of a todo item | `docs/plans/<item>.md` |
 | what this is and how to run it | [README.md](../README.md) |
+| credit for a method or inspiration taken from others' work, with citations | [README.md](../README.md), *Credits* |
+| credit for software the project compares itself against, with a link and the citation it asks for | beside that comparison |
 | rules that bind coding agents only | [AGENTS.md](../AGENTS.md) |
 
 ## How we work
@@ -73,6 +75,7 @@ bind coding agents only).
    doc.
 
 10. **The README says what this is and how to run it.** A paragraph, then
-    commands, each one actually run. No decisions or invariants.
+    commands, each one actually run, then credits for the work it builds
+    on. No decisions or invariants.
 
-<!-- ws scaffold 97e958a -->
+<!-- ws scaffold 5e91d0c -->
