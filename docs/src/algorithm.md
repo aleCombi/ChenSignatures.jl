@@ -123,8 +123,9 @@ tensor within ``1.3 \cdot 10^{-10}``.
 The Horner update streams every top-level coefficient once per segment, so at large
 ``D^M`` it is bound by memory traffic. For such shapes [`sig`](@ref) and its gradient
 instead compute levels ``a, \dots, M`` as a few matrix products over the segments.
-The method is pySigLib's (Shmelev and Salvi): it is in their library code (version
-4.2.0, `method="ps"`), not in their paper. The derivation below is ours.
+The method is Shmelev and Salvi's (2026, Sections 2.2 to 2.4), the Legendre form of
+their prefix-suffix algorithm, as pySigLib runs it for `method="ps"`. The derivation
+below is ours.
 
 **Split at one letter.** Fix ``a = \lfloor M/2 \rfloor``. Inside segment ``i``, with
 increment ``v = z_i`` and ``s \in [0, 1]``, let ``P_h(s)`` and ``Q_u(s)`` be the

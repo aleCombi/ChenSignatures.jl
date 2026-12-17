@@ -261,6 +261,7 @@ It started from iisignature, the first library it learned from.
 - J. F. Reizenstein (2019). "Iterated-integral signatures in machine learning." PhD thesis, University of Warwick. [wrap.warwick.ac.uk/131162](http://wrap.warwick.ac.uk/131162). The reversible backward pass, Section 4.9.3.
 - J. F. Reizenstein, B. Graham (2020). "Algorithm 1004: The iisignature Library: Efficient Calculation of Iterated-Integral Signatures and Log Signatures." *ACM Transactions on Mathematical Software* 46(1). [doi:10.1145/3371237](https://doi.org/10.1145/3371237), [arXiv:1802.08252](https://arxiv.org/abs/1802.08252). Log-signatures in the Lyndon basis, Section 5.1 of the arXiv version.
 - C. Reutenauer (1993). *Free Lie Algebras.* Oxford University Press. The Lyndon basis.
+- D. Shmelev, C. Salvi (2026). "Matrix Factorisation Techniques for Path Signatures." [arXiv:2612.06256](https://arxiv.org/abs/2612.06256). The prefix-suffix algorithm in its Legendre form, with its backpropagation, Sections 2.2 to 2.4.
 - J.-P. Duval (1988). "Génération d'une section des classes de conjugaison et arbre des mots de Lyndon de longueur bornée." *Theoretical Computer Science* 60(3). [doi:10.1016/0304-3975(88)90113-2](https://doi.org/10.1016/0304-3975(88)90113-2). Generating Lyndon words.
 
 **Signature kernels**
