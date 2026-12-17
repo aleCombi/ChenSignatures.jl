@@ -112,6 +112,10 @@ implements come from these works:
   and Oberhauser [8]; the PDE for them, with a cell's second difference of the
   static kernel: Salvi et al. [7], Section 2.2.
 - **The lead-lag transform**: Gyurkó, Lyons, Kontkowski and Field [9].
+- **The Legendre moment scan**, a signature's high levels as a few matrix
+  products over the segments, from Legendre moments of the prefix and suffix
+  signatures: pySigLib's library code [13] (its `method="ps"`); its paper [6]
+  does not describe it.
 
 1. K.-T. Chen, "Integration of paths, geometric invariants and a generalized
    Baker-Hausdorff formula", *Annals of Mathematics* 65(1), 1957.
@@ -148,6 +152,10 @@ implements come from these works:
 12. J.-P. Duval, "Génération d'une section des classes de conjugaison et arbre
     des mots de Lyndon de longueur bornée", *Theoretical Computer Science*
     60(3), 1988. [doi:10.1016/0304-3975(88)90113-2](https://doi.org/10.1016/0304-3975(88)90113-2)
+13. D. Shmelev, C. Salvi, pySigLib, version 4.2.0, 2026, files
+    `siglib/cpsig/cp_prefix_suffix_moment_scan.h` and
+    `siglib/shared/prefix_suffix_legendre.h`.
+    [github.com/daniil-shmelev/pySigLib](https://github.com/daniil-shmelev/pySigLib)
 
 ## Citation
 

@@ -118,55 +118,78 @@ growing with ``N`` and the size of the increments. In practice it is small: rewi
 10 000-step path with unit-scale increments (``D = 4``, ``M = 5``) returns to the unit
 tensor within ``1.3 \cdot 10^{-10}``.
 
-## Prefix-suffix: the signature as one matrix product
+## The Legendre moment scan
 
 The Horner update streams every top-level coefficient once per segment, so at large
 ``D^M`` it is bound by memory traffic. For such shapes [`sig`](@ref) and its gradient
-instead write levels ``2, \dots, M`` of the whole signature as one matrix product over
-the segments. The idea of splitting into prefix and suffix signatures comes from
-pySigLib's prefix-suffix method (Shmelev and Salvi, 2025); the form below is
-derived here.
+instead compute levels ``a, \dots, M`` as a few matrix products over the segments.
+The method is pySigLib's (Shmelev and Salvi): it is in their library code (version
+4.2.0, `method="ps"`), not in their paper. The derivation below is ours.
 
-**The identity.** Take a word ``w`` of length ``k \ge 2`` and sort the ways its letters
-fall into segments by the segment ``i`` holding its second-to-last letter. Say ``x``
-of the first ``k - 2`` letters and ``y \in \{1, 2\}`` of the last two fall in segment
-``i``: the ``x + y`` letters in one segment contribute ``z_i^{\otimes(x+y)}/(x+y)!``,
-the earlier ones come from the prefix signature ``P^{(i-1)}`` of segments before
-``i``, and when ``y = 1`` the last letter comes from the increment after segment
-``i``, ``q_i = x_N - x_{i+1}``. Hence, with ``j = k - 2``,
+**Split at one letter.** Fix ``a = \lfloor M/2 \rfloor``. Inside segment ``i``, with
+increment ``v = z_i`` and ``s \in [0, 1]``, let ``P_h(s)`` and ``Q_u(s)`` be the
+signatures of the path before and after the point ``s``: polynomials in ``s``, with
+``P_{hc}' = v^c P_h`` and ``Q_{cu}' = -v^c Q_u``. Conditioning on the time of a word's
+``a``-th letter gives, exactly,
 
 ```math
-S_k = \sum_{i=1}^{n} \sum_{y=1}^{2} r_{i,y} \otimes \ell_{i,y,j}, \qquad
-\ell_{i,y,j} = \sum_{x=0}^{j} \frac{P^{(i-1)}_{j-x} \otimes z_i^{\otimes x}}{(x+y)!}, \qquad
-r_{i,1} = z_i \otimes q_i, \quad r_{i,2} = z_i \otimes z_i ,
+S^w = \sum_i v_i^{w_a} \int_0^1 P_{w_1 \cdots w_{a-1}}(s) \, Q_{w_{a+1} \cdots w_k}(s) \, ds .
 ```
 
-where ``\otimes`` places ``r``'s two letters last. Stack ``r_{i,y}`` as the
-``2n`` columns of a ``D^2 \times 2n`` matrix ``R``, and ``\ell_{i,y,0}, \dots,
-\ell_{i,y,M-2}`` one above the other as the columns of a matrix ``L`` with
-``1 + D + \dots + D^{M-2}`` rows. Then ``R L^T`` holds levels ``2, \dots, M``, in the
-layout of `sig` once flattened column by column. Level 1 is ``x_N - x_1``.
+**Legendre expansion.** Expanding the integral of a product in shifted Legendre
+polynomials and integrating by parts ``r`` times (Rodrigues' formula) gives
+``\int_0^1 f g = \sum_r (2r+1) \big(\tfrac{r!}{(2r+1)!}\big)^2 E_r[f^{(r)}] \, E_r[g^{(r)}]``,
+where ``E_r`` is the mean under a ``\mathrm{Beta}(r+1, r+1)`` weight. Each derivative
+strips a letter next to ``w_a``, so
 
-**Cost.** The product is a BLAS-3 matrix multiplication with inner dimension ``2n``,
-about ``2 D^M (1 + 1/D + \dots)`` multiply-adds per segment, against about
-``1.6 D^M`` for Horner, but at close to the processor's peak instead of memory speed.
-Prefixes are needed only to level ``M - 2``, and each ``\ell`` is a Horner chain in
-``z_i``, ``O(D^{M-2})`` per segment. Segments are taken 64 at a time, so ``L`` and
-``R`` stay small whatever ``N``.
+```math
+S^w = \sum_i \sum_{r=0}^{\min(a-1, \, k-a)} \kappa_r \,
+  E_r\big[P_{w_1 \cdots w_{a-1-r}}\big]
+  \Big( \prod_{j=a-r}^{a+r} v_i^{w_j} \Big)
+  E_r\big[Q_{w_{a+r+1} \cdots w_k}\big], \qquad
+\kappa_r = \prod_{s=1}^{r} \frac{-1}{4(2s-1)(2s+1)} .
+```
 
-**Gradient.** With ``\bar O`` the cotangent of ``R L^T``, ``\bar R = \bar O L`` and
-``\bar L = \bar O^T R``, two products of the same size. Each column of ``\bar L``
-runs back through its chain into ``\bar z_i`` and ``\bar P^{(i-1)}``, and ``\bar P``
-runs back through the prefix recursion with the adjoint of the Horner step above.
-The prefixes are recomputed forwards from one checkpoint per block of 64 segments
-rather than rewound, so no rounding drift enters.
+Mode ``r = 0`` is the segment's average prefix times its average suffix; modes
+``r \ge 1`` correct for the curvature of both inside the segment, and the sum ends
+because the polynomials have finite degree. The centre ``\prod v^{w_j}`` depends only
+on the multiset of its ``2r+1`` letters, so mode ``r`` needs
+``\binom{D+2r}{2r+1}`` centres, not ``D^{2r+1}``.
 
-**Where it is used.** Only where it measured faster (Ryzen 7 4800HS, 1 thread,
-OpenBLAS, ``N = 1000``): for ``M \ge 4`` and ``D^M \ge 3000`` when the path is not in
-a SIMD lane group, that is one path, or a batch in Float64 with ``D > 10``
-(``D = 16``, ``M = 4``: forward 1.6×, gradient 2.2×); and for the Float32 batched
-forward from ``D = 12``, ``M = 4``. Against the lanes at small ``D`` it loses: at
-``D = 5`` the first factor has only 25 rows and the product runs at half the peak.
+**Moments by scans.** All the ``E_r[P_h]``, for every segment, follow from the shorter
+words: for ``w = g c' c``,
+
+```math
+E_0[P_w]_i = \sum_{j<i} v_j^c \, E_0[P_{g c'}]_j + \frac{v_i^c}{2} E_0[P_{g c'}]_i
+  - \frac{v_i^{c'} v_i^c}{12} E_1[P_g]_i , \qquad
+E_r[P_w] = E_{r-1}[P_w] - \frac{v^{c'} v^c \, E_{r+1}[P_g]}{4(2r+1)(2r+3)} ,
+```
+
+a prefix sum along the path and a recursion between modes, both from integrations by
+parts against the Beta weights; one-letter words average to the segment's midpoint.
+The suffixes are the mirror image, with sums running backwards.
+
+**The products.** For each mode ``r``, stacking ``E_r[P_h] \cdot \kappa_r \prod v``
+over (head word, centre multiset) as rows and ``E_r[Q_u]`` over every tail word of
+length ``0, \dots, M-a-r`` as columns, one matrix product over the segments serves all
+levels ``a, \dots, M`` at once. Each word then sums its entries over the modes. At
+``D = 5``, ``M = 6`` the products are ``125 \times 156``, ``175 \times 31`` and
+``126 \times 6``: about 25 700 multiply-adds per segment, as many as Horner, but at
+the speed of a matrix product. Levels below ``a`` are totals of the prefix scan.
+Segments are taken 128 at a time.
+
+**Gradient.** The cotangent of each word is spread back onto the entries of the
+products it was summed from; each product's adjoint is two products of the same size;
+then the adjoints of the centres and of the scans (prefix sums in the other direction)
+lead to the increments. Everything is recomputed from the path, and memory is a few
+hundred numbers per segment.
+
+**Where it is used.** Where it measured faster than the Horner code (Ryzen 7 4800HS,
+1 thread, OpenBLAS, ``N = 1000``): for ``M \ge 4`` and ``D^M \ge 512`` when paths are
+computed one at a time (one path, or a batch in Float64 with ``D > 10``: at ``D = 16``,
+``M = 4``, 1.5× forward, 2× reverse); with the SIMD lanes, forward from
+``D^M \ge 15\,000`` (``D = 5``, ``M = 6``: 57 vs 80 ms for 32 paths) and reverse from
+``D^M \ge 10^5``. Below these the lanes are faster.
 
 ## Log-signatures
 

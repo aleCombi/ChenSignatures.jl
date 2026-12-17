@@ -117,7 +117,7 @@ function sig(path::AbstractMatrix{T}, m::Int) where T
     D >= 1 || throw(ArgumentError("Path dimension must be at least 1, got D=$D"))
     m >= 1 || throw(ArgumentError("Signature level must be at least 1, got m=$m"))
 
-    _ps_ok(T, D, m) && return _sig_ps_single(path, Val(D), Val(m))
+    _leg_ok(T, D, m) && return _sig_leg_single(path, m)
     out = Tensor{T, D, m}()
     signature_path!(out, path)
     return _flatten_tensor(out)
@@ -305,8 +305,8 @@ function sig(paths::AbstractArray{T,3}, m::Int; threaded::Bool=true) where T
     result = Matrix{T}(undef, sig_len, B)
 
     W = _lane_plan(T, D, B, threaded)
-    if _ps_batch_ok(T, D, m, W)
-        _sig_batch_ps!(result, paths, Val(D), Val(m), threaded)
+    if _leg_fwd_ok(T, D, m, W)
+        _sig_batch_leg!(result, paths, m, threaded)
     elseif W > 0
         _sig_batch_lanes!(result, paths, Val(D), Val(m), Val(W), threaded)
     else

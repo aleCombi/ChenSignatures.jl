@@ -55,16 +55,14 @@ answer goes to design.md and the entry is deleted. -->
 - **Faster linear-kernel GPU backward.** The RBF backward scatters its
   adjoint contributions in shared memory instead of recomputing
   neighbouring coefficients; the same trick may speed up the linear one.
-- **`sig` at m=6.** pySigLib is 1.4x faster forward and 1.25x on the
-  gradient (N=1000, d=5, batch 32, 1 thread, laptop, 2026-12-16); every
-  other `sig` case of the comparison suite leads, by 1.05-4.4x forward and
-  1.1-5.5x on the gradient. The prefix-suffix matrix product
-  ([algorithm page](src/algorithm.md)) does not close it: at d=5 its
-  product is 25 rows wide and runs at 33-43 GFlop/s in Float64, so it
-  takes 104 ms where the lanes take 78 (2026-12-17); it is used only where
-  it wins. What is left to try: a product with a wider first factor, or
-  pySigLib's own decomposition, which its paper (arXiv:2509.10613v1) does
-  not describe.
+- **`sig` at m=6, against pySigLib.** The Legendre moment scan
+  ([algorithm page](src/algorithm.md)) now computes this case. Measured
+  back to back on battery power (2026-12-17; on battery the matrix
+  products slow down, the lanes do not), 32 paths, N=1000, d=5, 1 thread:
+  Float64 forward 57 ms vs pySigLib 87, Float32 34 vs 27. Still to do:
+  the same comparison on mains power, where the brief measured pySigLib
+  at 53 ms; the Float32 gap; the reverse pass, which still uses the lanes
+  below D^M = 10^5.
 - **Our previous release in the comparison,** pinned by version, so the
   weekly run also shows a regression between releases.
 - **The last version that worked, for a library that breaks,** in the
