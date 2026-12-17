@@ -58,10 +58,13 @@ answer goes to design.md and the entry is deleted. -->
 - **`sig` at m=6.** pySigLib is 1.4x faster forward and 1.25x on the
   gradient (N=1000, d=5, batch 32, 1 thread, laptop, 2026-12-16); every
   other `sig` case of the comparison suite leads, by 1.05-4.4x forward and
-  1.1-5.5x on the gradient. At high levels pySigLib computes the top levels
-  as matrix products of prefix and suffix signatures (its "prefix-suffix"
-  method); our lane kernels stream the top level once per segment. The
-  same matrix-product form would apply to the reverse pass.
+  1.1-5.5x on the gradient. The prefix-suffix matrix product
+  ([algorithm page](src/algorithm.md)) does not close it: at d=5 its
+  product is 25 rows wide and runs at 33-43 GFlop/s in Float64, so it
+  takes 104 ms where the lanes take 78 (2026-12-17); it is used only where
+  it wins. What is left to try: a product with a wider first factor, or
+  pySigLib's own decomposition, which its paper (arXiv:2509.10613v1) does
+  not describe.
 - **Our previous release in the comparison,** pinned by version, so the
   weekly run also shows a regression between releases.
 - **The last version that worked, for a library that breaks,** in the

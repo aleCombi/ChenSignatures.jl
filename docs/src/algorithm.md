@@ -118,6 +118,56 @@ growing with ``N`` and the size of the increments. In practice it is small: rewi
 10 000-step path with unit-scale increments (``D = 4``, ``M = 5``) returns to the unit
 tensor within ``1.3 \cdot 10^{-10}``.
 
+## Prefix-suffix: the signature as one matrix product
+
+The Horner update streams every top-level coefficient once per segment, so at large
+``D^M`` it is bound by memory traffic. For such shapes [`sig`](@ref) and its gradient
+instead write levels ``2, \dots, M`` of the whole signature as one matrix product over
+the segments. The idea of splitting into prefix and suffix signatures comes from
+pySigLib's prefix-suffix method (Shmelev and Salvi, 2025); the form below is
+derived here.
+
+**The identity.** Take a word ``w`` of length ``k \ge 2`` and sort the ways its letters
+fall into segments by the segment ``i`` holding its second-to-last letter. Say ``x``
+of the first ``k - 2`` letters and ``y \in \{1, 2\}`` of the last two fall in segment
+``i``: the ``x + y`` letters in one segment contribute ``z_i^{\otimes(x+y)}/(x+y)!``,
+the earlier ones come from the prefix signature ``P^{(i-1)}`` of segments before
+``i``, and when ``y = 1`` the last letter comes from the increment after segment
+``i``, ``q_i = x_N - x_{i+1}``. Hence, with ``j = k - 2``,
+
+```math
+S_k = \sum_{i=1}^{n} \sum_{y=1}^{2} r_{i,y} \otimes \ell_{i,y,j}, \qquad
+\ell_{i,y,j} = \sum_{x=0}^{j} \frac{P^{(i-1)}_{j-x} \otimes z_i^{\otimes x}}{(x+y)!}, \qquad
+r_{i,1} = z_i \otimes q_i, \quad r_{i,2} = z_i \otimes z_i ,
+```
+
+where ``\otimes`` places ``r``'s two letters last. Stack ``r_{i,y}`` as the
+``2n`` columns of a ``D^2 \times 2n`` matrix ``R``, and ``\ell_{i,y,0}, \dots,
+\ell_{i,y,M-2}`` one above the other as the columns of a matrix ``L`` with
+``1 + D + \dots + D^{M-2}`` rows. Then ``R L^T`` holds levels ``2, \dots, M``, in the
+layout of `sig` once flattened column by column. Level 1 is ``x_N - x_1``.
+
+**Cost.** The product is a BLAS-3 matrix multiplication with inner dimension ``2n``,
+about ``2 D^M (1 + 1/D + \dots)`` multiply-adds per segment, against about
+``1.6 D^M`` for Horner, but at close to the processor's peak instead of memory speed.
+Prefixes are needed only to level ``M - 2``, and each ``\ell`` is a Horner chain in
+``z_i``, ``O(D^{M-2})`` per segment. Segments are taken 64 at a time, so ``L`` and
+``R`` stay small whatever ``N``.
+
+**Gradient.** With ``\bar O`` the cotangent of ``R L^T``, ``\bar R = \bar O L`` and
+``\bar L = \bar O^T R``, two products of the same size. Each column of ``\bar L``
+runs back through its chain into ``\bar z_i`` and ``\bar P^{(i-1)}``, and ``\bar P``
+runs back through the prefix recursion with the adjoint of the Horner step above.
+The prefixes are recomputed forwards from one checkpoint per block of 64 segments
+rather than rewound, so no rounding drift enters.
+
+**Where it is used.** Only where it measured faster (Ryzen 7 4800HS, 1 thread,
+OpenBLAS, ``N = 1000``): for ``M \ge 4`` and ``D^M \ge 3000`` when the path is not in
+a SIMD lane group, that is one path, or a batch in Float64 with ``D > 10``
+(``D = 16``, ``M = 4``: forward 1.6×, gradient 2.2×); and for the Float32 batched
+forward from ``D = 12``, ``M = 4``. Against the lanes at small ``D`` it loses: at
+``D = 5`` the first factor has only 25 rows and the product runs at half the peak.
+
 ## Log-signatures
 
 [`logsig`](@ref) computes the signature ``S``, its tensor logarithm, and then the
