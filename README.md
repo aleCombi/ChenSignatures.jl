@@ -96,14 +96,21 @@ implements come from these works:
   ones instead of storing them: Reizenstein [3], Section 4.9.3, also used by
   Signatory [2] and pySigLib [6].
 - **Log-signatures in the Lyndon basis**, a tensor logarithm followed by a
-  triangular solve: Reutenauer [4] and iisignature [5], Section 5.1.
+  triangular solve: Reutenauer [4] and iisignature [5], Section 5.1 of the
+  arXiv version. The Lyndon words are generated with Duval's algorithm [12].
 - **The signature kernel as the solution of a Goursat PDE**, solved on a
   dyadically refined grid: Salvi, Cass, Foster, Lyons and Yang [7].
-- **The second-order scheme for that PDE**, and backpropagation through the
-  scheme itself rather than through an adjoint PDE: pySigLib, Shmelev and
-  Salvi [6], Sections 3.1 and 3.4, and the sigkernel library.
+- **The second-order scheme for that PDE**: Day [10] and Wazwaz [11], as used
+  by the sigkernel library and written out by pySigLib, Shmelev and Salvi [6],
+  Section 3.1.
+- **Backpropagation through the discrete scheme**, rather than through an
+  adjoint PDE: pySigLib [6], Section 3.4.
+- **On the GPU**, sweeping the PDE grid by anti-diagonals: Salvi et al. [7],
+  Section 3.1.1; keeping only the three live anti-diagonals in shared memory:
+  pySigLib [6], Section 3.3.
 - **Signature kernels over a static kernel** such as the RBF kernel: Király
-  and Oberhauser [8].
+  and Oberhauser [8]; the PDE for them, with a cell's second difference of the
+  static kernel: Salvi et al. [7], Section 2.2.
 - **The lead-lag transform**: Gyurkó, Lyons, Kontkowski and Field [9].
 
 1. K.-T. Chen, "Integration of paths, geometric invariants and a generalized
@@ -116,11 +123,12 @@ implements come from these works:
    PhD thesis, University of Warwick, 2019.
    [wrap.warwick.ac.uk/131162](http://wrap.warwick.ac.uk/131162)
 4. C. Reutenauer, *Free Lie Algebras*, Oxford University Press, 1993.
-5. J. F. Reizenstein, B. Graham, "Algorithm 1004: The Iisignature Library:
+5. J. F. Reizenstein, B. Graham, "Algorithm 1004: The iisignature Library:
    Efficient Calculation of Iterated-Integral Signatures and Log Signatures",
    *ACM Transactions on Mathematical Software* 46(1), 2020.
-   [doi:10.1145/3371237](https://doi.org/10.1145/3371237)
-6. D. Shmelev, C. Salvi, "pySigLib: Fast Signature-Based Computations on CPU
+   [doi:10.1145/3371237](https://doi.org/10.1145/3371237),
+   [arXiv:1802.08252](https://arxiv.org/abs/1802.08252)
+6. D. Shmelev, C. Salvi, "pySigLib -- Fast Signature-Based Computations on CPU
    and GPU", 2025. [arXiv:2509.10613](https://arxiv.org/abs/2509.10613)
 7. C. Salvi, T. Cass, J. Foster, T. Lyons, W. Yang, "The Signature Kernel Is
    the Solution of a Goursat PDE", *SIAM Journal on Mathematics of Data
@@ -131,6 +139,15 @@ implements come from these works:
 9. L. G. Gyurkó, T. Lyons, M. Kontkowski, J. Field, "Extracting information
    from the signature of a financial data stream", 2013.
    [arXiv:1307.7244](https://arxiv.org/abs/1307.7244)
+10. J. T. Day, "A Runge-Kutta Method for the Numerical Solution of the Goursat
+    Problem in Hyperbolic Partial Differential Equations", *The Computer
+    Journal* 9(1), 1966. [doi:10.1093/comjnl/9.1.81](https://doi.org/10.1093/comjnl/9.1.81)
+11. A.-M. Wazwaz, "On the numerical solution of the Goursat problem", *Applied
+    Mathematics and Computation* 59(1), 1993.
+    [doi:10.1016/0096-3003(93)90036-E](https://doi.org/10.1016/0096-3003(93)90036-E)
+12. J.-P. Duval, "Génération d'une section des classes de conjugaison et arbre
+    des mots de Lyndon de longueur bornée", *Theoretical Computer Science*
+    60(3), 1988. [doi:10.1016/0304-3975(88)90113-2](https://doi.org/10.1016/0304-3975(88)90113-2)
 
 ## Citation
 

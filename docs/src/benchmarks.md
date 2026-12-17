@@ -8,7 +8,7 @@ It opens on its own at [/benchmarks/](https://aleCombi.github.io/ChenSignatures.
 The libraries compared, each with the paper it asks to be cited:
 
 - [**pySigLib**](https://github.com/daniil-shmelev/pySigLib): D. Shmelev, C. Salvi,
-  "pySigLib: Fast Signature-Based Computations on CPU and GPU", 2025.
+  "pySigLib -- Fast Signature-Based Computations on CPU and GPU", 2025.
   [arXiv:2509.10613](https://arxiv.org/abs/2509.10613)
 - [**iisignature**](https://github.com/bottler/iisignature): J. Reizenstein,
   B. Graham, "Algorithm 1004: The iisignature Library: Efficient Calculation of

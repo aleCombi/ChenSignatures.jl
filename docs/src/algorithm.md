@@ -179,8 +179,8 @@ For piecewise-linear paths ``\langle \dot x, \dot y \rangle`` is constant on eac
 of the grid of path points, equal to ``c = \langle \Delta x_p, \Delta y_q \rangle``.
 Each increment is split into ``2^\lambda`` pieces (`dyadic_order` ``= \lambda``), the
 refinement of Salvi et al., so a refined cell carries ``c / 4^\lambda``, and the explicit
-second-order scheme, as written by Shmelev and Salvi (2025, eq. 1) after Day (1966) and
-Wazwaz (1993), is
+second-order scheme of Day (1966) and Wazwaz (1993), as in sigkernel and as written out by
+Shmelev and Salvi (2025, eq. 1), is
 
 ```math
 K_{i+1,j+1} = (K_{i+1,j} + K_{i,j+1}) \Big(1 + \frac{c}{2} + \frac{c^2}{12}\Big)
@@ -192,8 +192,8 @@ products plus ``O(N M 4^\lambda)`` for the grid, independent of any truncation l
 
 **Static kernels.** With a kernel ``\kappa`` on points in place of the dot product
 (`static_kernel`, e.g. [`RBFKernel`](@ref)), the PDE is that of the paths lifted into
-the feature space of ``\kappa`` (Király and Oberhauser, 2019), and a cell carries the second difference of ``\kappa``
-over its corners,
+the feature space of ``\kappa`` (Király and Oberhauser, 2019), and a cell carries the
+second difference of ``\kappa`` over its corners (Salvi et al., 2021, Section 2.2),
 
 ```math
 c = \kappa(x_{p+1}, y_{q+1}) - \kappa(x_{p+1}, y_q) - \kappa(x_p, y_{q+1}) + \kappa(x_p, y_q),
@@ -247,4 +247,4 @@ The truncated kernel `sig_kernel(x, y, m)` is ``1 + \langle \text{sig}(x, m), \t
 and `sig_gram(X, Y, m)` is one matrix product of batched signatures; their gradients
 come from the rules for [`sig`](@ref).
 
-The works cited here are listed in full under [References](index.md#References).
+The works cited here are listed in full under [References](@ref).
