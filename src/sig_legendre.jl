@@ -20,6 +20,7 @@ struct _LegPlan
     msets::Vector{Vector{Vector{Int}}}      # msets[r+1][g]: sorted letters of multiset g
     msidx::Vector{Vector{Int32}}            # msidx[r+1][centre word + 1] = g
     kappa::Vector{Float64}                  # kappa[r+1] = κ_r
+    cpar::Vector{Vector{NTuple{3,Int}}}     # cpar[r+1][g] = (g', x, y), r ≥ 1: g = g' ∪ {x, y}
 end
 
 function _multisets(d, s)
@@ -51,7 +52,13 @@ function _LegPlan(d::Int, M::Int, a::Int=max(M ÷ 2, 1))
         push!(msets, ms); push!(msidx, idx)
     end
     kappa = [prod((-1 / (4 * (2s - 1) * (2s + 1)) for s in 1:r); init=1.0) for r in 0:R]
-    return _LegPlan(d, M, a, b, R, offs, msets, msidx, kappa)
+    # each centre of mode r ≥ 1 is one of mode r-1 times its first and last letters
+    cpar = [NTuple{3,Int}[] for _ in 0:R]
+    for r in 1:R
+        prev = Dict(m => g for (g, m) in enumerate(msets[r]))
+        cpar[r+1] = [(prev[m[2:end-1]], m[1], m[end]) for m in msets[r+1]]
+    end
+    return _LegPlan(d, M, a, b, R, offs, msets, msidx, kappa, cpar)
 end
 
 _leg_rows(p::_LegPlan, r) = p.d^(p.a - 1 - r) * length(p.msets[r+1])
@@ -68,7 +75,7 @@ struct _LegWork{T}
     tot::Vector{T}               # prefix totals: levels 1..a-1, flat
     # reverse pass
     Vb::Matrix{T}; Pb::Vector{Matrix{T}}; Qb::Vector{Matrix{T}}; Cb::Vector{Matrix{T}}
-    Gb::Vector{Matrix{T}}; Lb::Matrix{T}; tmp::Vector{T}
+    Gb::Vector{Matrix{T}}; Lb::Matrix{T}
 end
 
 function _LegWork{T}(p::_LegPlan, n::Int; reverse::Bool=false) where {T}
@@ -85,7 +92,7 @@ function _LegWork{T}(p::_LegPlan, n::Int; reverse::Bool=false) where {T}
     zv(As) = reverse ? [zero(A) for A in As] : Matrix{T}[]
     V = zeros(T, n, d)
     return _LegWork{T}(p, V, Pm, Qm, Cm, Prod, Lt, tot, z(V), zv(Pm), zv(Qm), zv(Cm),
-                       zv(Prod), z(Lt), zeros(T, reverse ? n : 0))
+                       zv(Prod), z(Lt))
 end
 
 # --- moments --------------------------------------------------------------------
@@ -94,6 +101,7 @@ function _leg_moments!(w::_LegWork{T}, X::AbstractMatrix) where {T}
     p = w.p; d, a, b, R, offs = p.d, p.a, p.b, p.R, p.offs
     N = size(X, 1); n = N - 1
     V, Pm, Qm = w.V, w.Pm, w.Qm
+    half = T(1 / 2); twelfth = T(1 / 12)
     @inbounds for c in 1:d, i in 1:n
         V[i, c] = X[i+1, c] - X[i, c]
     end
@@ -114,7 +122,7 @@ function _leg_moments!(w::_LegWork{T}, X::AbstractMatrix) where {T}
         acc = zero(T)
         for i in 1:n
             e = P0[i, ch]; vc = V[i, c]
-            P0[i, cw] = acc + vc * e / 2 - V[i, c2] * vc * P1[i, cg] / 12
+            P0[i, cw] = muladd(vc * e, half, acc) - V[i, c2] * vc * P1[i, cg] * twelfth
             acc += vc * e
         end
         for r in 1:a-1-ℓ
@@ -141,7 +149,7 @@ function _leg_moments!(w::_LegWork{T}, X::AbstractMatrix) where {T}
         acc = zero(T)
         for i in n:-1:1
             e = Q0[i, ch]; vc = V[i, c]
-            Q0[i, cw] = acc + vc * e / 2 - V[i, c2] * vc * Q1[i, cg] / 12
+            Q0[i, cw] = muladd(vc * e, half, acc) - V[i, c2] * vc * Q1[i, cg] * twelfth
             acc += vc * e
         end
         for r in 1:b-ℓ
@@ -153,18 +161,13 @@ function _leg_moments!(w::_LegWork{T}, X::AbstractMatrix) where {T}
         end
     end
     # centres
-    @inbounds for r in 0:R
-        κ = T(p.kappa[r+1]); C = w.Cm[r+1]
-        for (gi, m) in enumerate(p.msets[r+1])
-            l1 = m[1]
+    # centres: mode 0 is v itself (κ_0 = 1), mode r is (κ_r/κ_{r-1}) C_{r-1} v^x v^y
+    copyto!(w.Cm[1], V)
+    @inbounds for r in 1:R
+        ρ = T(p.kappa[r+1] / p.kappa[r]); C = w.Cm[r+1]; Cp = w.Cm[r]
+        for (gi, (gp, x, y)) in enumerate(p.cpar[r+1])
             @simd for i in 1:n
-                C[i, gi] = κ * V[i, l1]
-            end
-            for j in 2:length(m)
-                l = m[j]
-                @simd for i in 1:n
-                    C[i, gi] *= V[i, l]
-                end
+                C[i, gi] = ρ * Cp[i, gp] * V[i, x] * V[i, y]
             end
         end
     end
@@ -222,8 +225,13 @@ function _sig_leg!(res::AbstractMatrix{T}, col::Int, X::AbstractMatrix{T}, w::_L
     p = w.p; n = size(X, 1) - 1
     _leg_moments!(w, X)
     for r in 0:p.R
-        Pr = w.Prod[r+1]; fill!(Pr, zero(T))
+        Pr = w.Prod[r+1]
         rows = size(Pr, 2)
+        if p.a - 1 - r == 0           # empty head: E_r[P_∅] = 1, the left factor is C
+            LinearAlgebra.mul!(Pr, transpose(w.Qm[r+1]), w.Cm[r+1])
+            continue
+        end
+        fill!(Pr, zero(T))
         for i0 in 1:size(w.Lt, 1):n
             tl = min(size(w.Lt, 1), n - i0 + 1)
             _leg_left!(w.Lt, w, r, i0, tl)
@@ -256,9 +264,17 @@ function _sig_leg_vjp!(X̄::AbstractMatrix{T}, X::AbstractMatrix{T}, ȳ::Abstrac
     _leg_moments!(w, X)
     V, Pm, Qm, Cm = w.V, w.Pm, w.Qm, w.Cm
     Vb, Pb, Qb, Cb, Gb = w.Vb, w.Pb, w.Qb, w.Cb, w.Gb
+    half = T(1 / 2); twelfth = T(1 / 12)
+    # Qb[r+1] (r ≤ R), and Cb[r+1] of a mode with an empty head, are written by the
+    # products with β = 0; the rest accumulate and start from zero
     fill!(X̄, zero(T)); fill!(Vb, zero(T))
-    foreach(A -> fill!(A, zero(T)), Pb); foreach(A -> fill!(A, zero(T)), Qb)
-    foreach(A -> fill!(A, zero(T)), Cb); foreach(A -> fill!(A, zero(T)), Gb)
+    foreach(A -> fill!(A, zero(T)), Pb); foreach(A -> fill!(A, zero(T)), Gb)
+    for r in R+1:b
+        fill!(Qb[r+1], zero(T))
+    end
+    for r in 0:R
+        a - 1 - r == 0 || fill!(Cb[r+1], zero(T))
+    end
     # seed: level 1, prefix totals, then the products
     a >= 2 && @inbounds for c in 1:d
         X̄[N, c] += ȳ[c]; X̄[1, c] -= ȳ[c]
@@ -280,13 +296,18 @@ function _sig_leg_vjp!(X̄::AbstractMatrix{T}, X::AbstractMatrix{T}, ȳ::Abstrac
     @inbounds for r in 0:R
         rows = size(Gb[r+1], 2)
         nh = d^(a - 1 - r); h0 = offs[a - r]
+        if a - 1 - r == 0             # empty head: C̄ = Q Ḡ, Q̄ = C Ḡᵀ, nothing to P_∅
+            LinearAlgebra.mul!(Cb[r+1], Qm[r+1], Gb[r+1])
+            LinearAlgebra.mul!(Qb[r+1], Cm[r+1], transpose(Gb[r+1]))
+            continue
+        end
         for i0 in 1:size(w.Lt, 1):n
             tl = min(size(w.Lt, 1), n - i0 + 1)
             Lt = view(w.Lt, 1:tl, 1:rows); Lb = view(w.Lb, 1:tl, 1:rows)
             _leg_left!(w.Lt, w, r, i0, tl)
             Qt = view(Qm[r+1], i0:i0+tl-1, :)
             LinearAlgebra.mul!(Lb, Qt, Gb[r+1])
-            LinearAlgebra.mul!(view(Qb[r+1], i0:i0+tl-1, :), Lt, transpose(Gb[r+1]), one(T), one(T))
+            LinearAlgebra.mul!(view(Qb[r+1], i0:i0+tl-1, :), Lt, transpose(Gb[r+1]))
             for gi in 1:length(p.msets[r+1]), h in 1:nh
                 row = (gi - 1) * nh + h
                 for t in 1:tl
@@ -298,26 +319,22 @@ function _sig_leg_vjp!(X̄::AbstractMatrix{T}, X::AbstractMatrix{T}, ȳ::Abstrac
             end
         end
     end
-    # centres: C = κ Π v^l
-    # ∂C/∂v^l for the pp-th letter: κ times the other letters, a column at a time
-    tmp = w.tmp
-    @inbounds for r in 0:R
-        κ = T(p.kappa[r+1]); CB = Cb[r+1]
-        for (gi, m) in enumerate(p.msets[r+1]), pp in eachindex(m)
+    # centres: the forward recursion C_r = ρ C_{r-1} v^x v^y, backwards
+    @inbounds for r in R:-1:1
+        ρ = T(p.kappa[r+1] / p.kappa[r]); CB = Cb[r+1]; Cp = Cm[r]; CpB = Cb[r]
+        for (gi, (gp, x, y)) in enumerate(p.cpar[r+1])
             @simd for i in 1:n
-                tmp[i] = κ * CB[i, gi]
+                cb = ρ * CB[i, gi]
+                vx = V[i, x]; vy = V[i, y]; cp = Cp[i, gp]
+                CpB[i, gp] = muladd(cb * vx, vy, CpB[i, gp])
+                Vb[i, x] = muladd(cb * cp, vy, Vb[i, x])
+                Vb[i, y] = muladd(cb * cp, vx, Vb[i, y])
             end
-            for qq in eachindex(m)
-                qq == pp && continue
-                l = m[qq]
-                @simd for i in 1:n
-                    tmp[i] *= V[i, l]
-                end
-            end
-            l = m[pp]
-            @simd for i in 1:n
-                Vb[i, l] += tmp[i]
-            end
+        end
+    end
+    @inbounds for c in 1:d
+        @simd for i in 1:n
+            Vb[i, c] += Cb[1][i, c]
         end
     end
     # suffix moments, longest first
@@ -339,16 +356,17 @@ function _sig_leg_vjp!(X̄::AbstractMatrix{T}, X::AbstractMatrix{T}, ȳ::Abstrac
         A = zero(T)                       # Σ_{i<j} ā_i
         for i in 1:n
             ab = Qb[1][i, cw]; vc = V[i, c]; e0 = Qm[1][i, ch]; e1 = Qm[2][i, cg]
-            Vb[i, c] += A * e0 + ab * (e0 / 2 - V[i, c2] * e1 / 12)
-            Qb[1][i, ch] += (A + ab / 2) * vc
-            Vb[i, c2] -= ab * vc * e1 / 12
-            Qb[2][i, cg] -= ab * vc * V[i, c2] / 12
+            v2 = V[i, c2]; at = ab * twelfth
+            Vb[i, c] += muladd(A, e0, muladd(ab * half, e0, -at * v2 * e1))
+            Qb[1][i, ch] = muladd(muladd(ab, half, A), vc, Qb[1][i, ch])
+            Vb[i, c2] -= at * vc * e1
+            Qb[2][i, cg] -= at * vc * v2
             A += ab
         end
     end
     @inbounds for r in 0:b-1, c in 1:d, i in 1:n
         ab = Qb[r+1][i, offs[2] + c]
-        X̄[N, c] += ab; X̄[i+1, c] -= ab; Vb[i, c] += ab / 2
+        X̄[N, c] += ab; X̄[i+1, c] -= ab; Vb[i, c] += ab * half
     end
     # prefix moments, longest first
     @inbounds for ℓ in a-1:-1:2, q in 0:d^ℓ-1
@@ -369,16 +387,17 @@ function _sig_leg_vjp!(X̄::AbstractMatrix{T}, X::AbstractMatrix{T}, ȳ::Abstrac
         A = zero(T)                       # Σ_{i>j} ā_i
         for i in n:-1:1
             ab = Pb[1][i, cw]; vc = V[i, c]; e0 = Pm[1][i, ch]; e1 = Pm[2][i, cg]
-            Vb[i, c] += A * e0 + ab * (e0 / 2 - V[i, c2] * e1 / 12)
-            Pb[1][i, ch] += (A + ab / 2) * vc
-            Vb[i, c2] -= ab * vc * e1 / 12
-            Pb[2][i, cg] -= ab * vc * V[i, c2] / 12
+            v2 = V[i, c2]; at = ab * twelfth
+            Vb[i, c] += muladd(A, e0, muladd(ab * half, e0, -at * v2 * e1))
+            Pb[1][i, ch] = muladd(muladd(ab, half, A), vc, Pb[1][i, ch])
+            Vb[i, c2] -= at * vc * e1
+            Pb[2][i, cg] -= at * vc * v2
             A += ab
         end
     end
     @inbounds for r in 0:a-2, c in 1:d, i in 1:n
         ab = Pb[r+1][i, offs[2] + c]
-        X̄[i, c] += ab; X̄[1, c] -= ab; Vb[i, c] += ab / 2
+        X̄[i, c] += ab; X̄[1, c] -= ab; Vb[i, c] += ab * half
     end
     @inbounds for c in 1:d, i in 1:n
         X̄[i+1, c] += Vb[i, c]; X̄[i, c] -= Vb[i, c]
@@ -393,23 +412,24 @@ _leg_plan(d::Int, M::Int) = lock(() -> get!(() -> _LegPlan(d, M), _LEG_PLANS, (d
 
 # ---------------------------------------------------------------------------
 # When to use it. Measured against the Horner code on a Ryzen 7 4800HS, 1 thread,
-# OpenBLAS, N = 1000, on battery power (which slows the matrix products but not the
-# lanes, so these thresholds lean towards Horner), 2026-12-17:
+# OpenBLAS, N = 1000, batch 32, 2026-12-17 (power state shifts the balance between
+# the lanes and the matrix products; these hold on battery and on mains power):
 # - one path at a time (a single path, or a batch the lanes do not take): faster
-#   from M = 4 and D^M ≈ 500 on, 1.2-3× (d = 5, m = 6: 1.8 vs 4.3 ms; d = 16, m = 4
-#   batch 32 in Float64: 186 vs 279 ms forward, 478 vs 967 reverse), equal at
-#   D^M ≈ 600 for M = 4;
-# - against the lanes (sig_lanes.jl), forward: faster from D^M ≈ 15 000 (d = 5,
-#   m = 6: 57 vs 80 ms; d = 10, m = 5: 258 vs 757), equal at D^M = 10^4 (d = 10,
-#   m = 4), slower below (d ≤ 3 at m = 6; d = 5 at m ≤ 5);
-# - against the lanes, reverse: slower up to D^M ≈ 65 000 (d = 5, m = 6: 157 vs
-#   143 ms), faster at d = 10, m = 5 (638 vs 1242).
+#   from M = 4 and D^M ≈ 500 on, 1.2-3× (d = 16, m = 4, Float64: 161 vs 283 ms
+#   forward, 351 vs 949 reverse);
+# - against the lanes (sig_lanes.jl), forward: faster or equal from D^M = 10^4
+#   (d = 5, m = 6: 51 vs 81 ms; d = 10, m = 5: 246 vs 731), slower at d ≤ 3,
+#   m = 6 and at d ≤ 6, m = 4, mixed in between;
+# - against the lanes, reverse: in Float64 faster from D^M ≈ 15 000 (d = 5, m = 6:
+#   127 vs 141 ms), equal at d = 8, m = 5; in Float32 slower up to d = 12, m = 4
+#   (79 vs 61 ms), faster from d = 16, m = 4 (199 vs 218).
 # ---------------------------------------------------------------------------
 
 _leg_type(::Type{T}) where {T} = T <: Union{Float32,Float64}
 _leg_ok(::Type{T}, D, M) where {T} = _leg_type(T) && M >= 4 && D^M >= 512
-_leg_fwd_ok(::Type{T}, D, M, W) where {T} = _leg_ok(T, D, M) && (W == 0 || D^M >= 15_000)
-_leg_vjp_ok(::Type{T}, D, M, W) where {T} = _leg_ok(T, D, M) && (W == 0 || D^M >= 100_000)
+_leg_fwd_ok(::Type{T}, D, M, W) where {T} = _leg_ok(T, D, M) && (W == 0 || D^M >= 10_000)
+_leg_vjp_ok(::Type{T}, D, M, W) where {T} =
+    _leg_ok(T, D, M) && (W == 0 || D^M >= (T === Float64 ? 15_000 : 50_000))
 
 function _sig_leg_single(path::AbstractMatrix{T}, M::Int) where {T}
     N, D = size(path)

@@ -185,11 +185,11 @@ lead to the increments. Everything is recomputed from the path, and memory is a 
 hundred numbers per segment.
 
 **Where it is used.** Where it measured faster than the Horner code (Ryzen 7 4800HS,
-1 thread, OpenBLAS, ``N = 1000``): for ``M \ge 4`` and ``D^M \ge 512`` when paths are
-computed one at a time (one path, or a batch in Float64 with ``D > 10``: at ``D = 16``,
-``M = 4``, 1.5× forward, 2× reverse); with the SIMD lanes, forward from
-``D^M \ge 15\,000`` (``D = 5``, ``M = 6``: 57 vs 80 ms for 32 paths) and reverse from
-``D^M \ge 10^5``. Below these the lanes are faster.
+1 thread, OpenBLAS, ``N = 1000``, 32 paths): for ``M \ge 4`` and ``D^M \ge 512`` when
+paths are computed one at a time (one path, or a batch in Float64 with ``D > 10``: at
+``D = 16``, ``M = 4``, 1.8× forward, 2.7× reverse); with the SIMD lanes, forward from
+``D^M \ge 10^4`` (``D = 5``, ``M = 6``: 51 vs 81 ms) and reverse from ``D^M \ge 15\,000``
+in Float64 and ``50\,000`` in Float32. Below these the lanes are faster.
 
 ## Log-signatures
 

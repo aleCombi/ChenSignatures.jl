@@ -63,10 +63,11 @@ relerr(a, b) = maximum(abs, a .- b) / maximum(abs, b)
         @test CS._leg_ok(Float64, 5, 4)            # 625
         @test !CS._leg_ok(BigFloat, 10, 4)
         @test CS._leg_fwd_ok(Float64, 12, 4, 0)    # no lanes
-        @test !CS._leg_fwd_ok(Float64, 10, 4, 4)   # lanes, 10^4 < 15 000
-        @test CS._leg_fwd_ok(Float64, 5, 6, 4)     # lanes, 15 625
-        @test !CS._leg_vjp_ok(Float64, 5, 6, 4)
-        @test CS._leg_vjp_ok(Float64, 10, 5, 4)
+        @test !CS._leg_fwd_ok(Float64, 8, 4, 4)    # lanes, 4096 < 10^4
+        @test CS._leg_fwd_ok(Float64, 10, 4, 4)    # lanes, 10^4
+        @test CS._leg_vjp_ok(Float64, 5, 6, 4)     # lanes, Float64, 15 625
+        @test !CS._leg_vjp_ok(Float32, 5, 6, 8)    # lanes, Float32 below 50 000
+        @test CS._leg_vjp_ok(Float32, 16, 4, 8)
     end
 
     # Through the public API and the reverse-pass entry points, on both sides of each
