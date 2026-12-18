@@ -1,0 +1,29 @@
+# The GPU suite: the signature-kernel Gram matrix on CUDA, run on the laptop
+# (GitHub's runners have no GPU). Float32, the usual GPU precision, around a
+# base case; Float64 for the base. Only sig_gram runs on our GPU backend.
+
+[sig_gram.base]
+N = 64
+d = 3
+B1 = 128
+B2 = 128
+dyadic_order = 0
+static_kernel = "linear"
+sigma = 1.0
+modes = ["forward", "gradient"]
+dtypes = ["Float32"]
+devices = ["gpu"]
+
+[sig_gram.sweep]
+N = [32, 64, 128, 256]
+B1 = [32, 128, 512]
+dyadic_order = [0, 1, 2]
+
+[[sig_gram.case]]
+name = "RBF static kernel"
+static_kernel = "rbf"
+sigma = 0.5
+
+[[sig_gram.case]]
+name = "base in Float64"
+dtypes = ["Float64"]

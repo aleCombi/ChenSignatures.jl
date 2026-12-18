@@ -1,23 +1,24 @@
 # ChenSignatures.jl adapter.
 #
 # Protocol (shared by every adapter): on start, one JSON line
-#   {"hello": {"library", "version", "supports": {op: {"modes", "dtypes", "devices"}}}}
+#   {"hello": {"library", "version", "supports": {op: {"modes", "dtypes", "devices"}}, "cuda"}}
+# (every combination supported; or, per op, a list of such tables)
 # then, for each request line {"op", "mode", "dtype", "device", "params", "inputs",
 # "output", "warmup", "repeats", "budget_s"}, one reply line
-#   {"status": "ok", "first_ms", "times_ms"}  or  {"status": "error", "error"}.
+#   {"status": "ok", "first_ms", "times_ms"}  or  {"status": "error", "error"}
+# ({"status": "oom", "error"} when the GPU's memory runs out).
 # Inputs and outputs are .npy files in C order: paths are (batch, N, d).
 # A request {"quit": true} ends the process.
 
-using ChenSignatures, JSON, NPZ, Zygote
+using ChenSignatures, JSON, NPZ, Zygote, CUDA
 
+# The GPU runs sig_gram only (ext/ChenSignaturesKernelAbstractionsExt.jl), on CUDA
+# when a GPU is present.
+const GPU = CUDA.functional()
 const SUPPORTS = Dict(
     op => Dict("modes" => ["forward", "gradient"], "dtypes" => ["Float64", "Float32"],
-               "devices" => ["cpu"])
-    for op in ("sig", "logsig"))
-for op in ("sig_kernel", "sig_gram")
-    SUPPORTS[op] = Dict("modes" => ["forward", "gradient"],
-                        "dtypes" => ["Float64", "Float32"], "devices" => ["cpu"])
-end
+               "devices" => op == "sig_gram" && GPU ? ["cpu", "gpu"] : ["cpu"])
+    for op in ("sig", "logsig", "sig_kernel", "sig_gram"))
 
 reply(x) = (println(stdout, JSON.json(x)); flush(stdout))
 
@@ -34,7 +35,8 @@ static_kernel(p) = p["static_kernel"] == "rbf" ? RBFKernel(p["sigma"]) :
 
 function kernel_task(req, T)
     p, op, mode = req["params"], req["op"], req["mode"]
-    load(name) = T.(to_julia(npzread(req["inputs"][name])))
+    dev = req["device"] == "gpu" ? CuArray : identity
+    load(name) = dev(T.(to_julia(npzread(req["inputs"][name]))))
     kw = (dyadic_order = p["dyadic_order"], static_kernel = static_kernel(p))
     if op == "sig_kernel"
         x, y = load("x"), load("y")              # batches of pairs
@@ -46,14 +48,20 @@ function kernel_task(req, T)
         loss, a0, b0 = ((a, b) -> sig_gram(a, b; kw...)), X, Y
     end
     f = () -> Zygote.gradient((a, b) -> sum(loss(a, b)), a0, b0)
-    return f, g -> vcat(cflat(g[1]), cflat(g[2]))
+    return f, g -> vcat(cflat(Array(g[1])), cflat(Array(g[2])))
 end
+
+# A timed call on the GPU ends when the GPU's work does.
+synced(f) = () -> CUDA.@sync f()
 
 function task(req)
     p = req["params"]
     T = req["dtype"] == "Float32" ? Float32 : Float64
     op, mode = req["op"], req["mode"]
-    op in ("sig_kernel", "sig_gram") && return kernel_task(req, T)
+    if op in ("sig_kernel", "sig_gram")
+        f, out = kernel_task(req, T)
+        return req["device"] == "gpu" ? (synced(f), out) : (f, out)
+    end
     m = p["m"]
     P = T.(to_julia(npzread(req["inputs"]["path"])))
     if op == "sig"
@@ -93,7 +101,7 @@ function run(req)
     for _ in 1:repeats
         t0 = time_ns(); f(); push!(times, ms(t0))
     end
-    npzwrite(req["output"], Float64.(out(y)))
+    npzwrite(req["output"], Float64.(Array(out(y))))
     return Dict("status" => "ok", "first_ms" => first, "times_ms" => times)
 end
 
@@ -112,6 +120,7 @@ end
 reply(Dict("hello" => Dict("library" => "ChenSignatures.jl",
                            "version" => our_version(),
                            "threads" => Threads.nthreads(),
+                           "cuda" => GPU ? string(CUDA.runtime_version()) : nothing,
                            "supports" => SUPPORTS)))
 
 for line in eachline(stdin)
@@ -121,7 +130,12 @@ for line in eachline(stdin)
     result = try
         run(req)
     catch e
-        Dict("status" => "error", "error" => sprint(showerror, e)[1:min(end, 2000)])
+        Dict("status" => e isa CUDA.OutOfGPUMemoryError ? "oom" : "error",
+             "error" => first(sprint(showerror, e), 2000))
+    end
+    if GPU  # return this case's GPU memory: the adapters share one GPU
+        GC.gc(true)
+        CUDA.reclaim()
     end
     reply(result)
 end

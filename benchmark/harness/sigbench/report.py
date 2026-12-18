@@ -46,7 +46,9 @@ def _status_table(rows):
         for r in mine:
             counts[r["status"]] += 1
         first = next((r for r in problems(mine)), None)
-        out[lib] = {"version": next((r.get("version") for r in mine if r.get("version")), "?"),
+        version = next((r.get("version") for r in mine if r.get("version")), "?")
+        cuda = next((r["cuda"] for r in mine if r.get("cuda")), None)
+        out[lib] = {"version": version + (f", CUDA {cuda}" if cuda else ""),
                     "counts": dict(counts), "first_problem": first}
     return out
 
@@ -140,7 +142,8 @@ def markdown(meta: dict, rows: list[dict], absolute: bool = False, tables: bool 
     lines = [f"## Benchmarks: {meta['started'][:16].replace('T', ' ')} UTC", "",
              *(["**This run was cut short: the rows below are those it got to, "
                 "not validated.**", ""] if meta.get("partial") else []),
-             f"{m.get('cpu', '?')}, {meta['threads']} thread(s); min over repeats"
+             (f"{gpu_text(m)}, with " if is_gpu_run(rows) else "")
+             + f"{m.get('cpu', '?')}, {meta['threads']} thread(s); min over repeats"
              + (f"; memory capped at {cap} per library." if cap else "."), "",
              "| Library | Version | ok | unchecked | mismatch | error / timeout | out of memory "
              "| unsupported |",
@@ -355,10 +358,26 @@ def _slug(text: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in text.lower()).strip("-")
 
 
-def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False) -> str:
-    """The page: a slideshow, an overview then one slide per benchmark (its plots,
-    all the same size, beside its table), with contents on top; the arrow keys
-    move between slides."""
+def gpu_text(m: dict) -> str:
+    """The GPU, with what decides its speed and which cases fit."""
+    details = [f"{m['gpu_memory']}" if m.get("gpu_memory") else None,
+               f"power limit {m['gpu_power_limit']}" if m.get("gpu_power_limit")
+               else f"power limit up to {m['gpu_max_power_limit']}"
+               if m.get("gpu_max_power_limit") else None,
+               f"max SM clock {m['gpu_max_sm_clock']}" if m.get("gpu_max_sm_clock") else None,
+               f"driver {m['gpu_driver']}" if m.get("gpu_driver") else None]
+    details = [d for d in details if d]
+    return f"{m.get('gpu', '?')} GPU" + (f" ({', '.join(details)})" if details else "")
+
+
+def is_gpu_run(rows) -> bool:
+    """A run of the GPU suite: every case on the GPU."""
+    return bool(rows) and all(r["device"] == "gpu" for r in rows)
+
+
+def _slides(meta, rows, history, absolute, prefix=""):
+    """One slide per benchmark: (title, body). The group with the base case
+    gets a plot per sweep, and on CPU the base case's history."""
     libs = libraries(rows)
     slides = []
     for (op, mode, dtype, device), cases in _groups(rows).items():
@@ -366,16 +385,15 @@ def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False) 
         if not shown:
             continue
         plots = []
-        if dtype == "Float64" and device == "cpu":
+        if any(r.get("label") == "base" for c in cases.values() for r in c.values()):
             plots = [_sweep_plot(f"varying {axis}", axis, points, libs)
                      for axis, points in _sweeps(cases).items()]
-            if history:
+            if history and device == "cpu":
                 plots.append(_history_plot(history, op, mode, libs, meta["machine"].get("cpu")))
         plots = [p for p in plots if p]
         table = _md_table_to_html("\n".join(_group_table(cases, shown, absolute,
                                                          _short_label(cases))))
-        title = f"{op}, {mode}" + ("" if dtype == "Float64" else f", {dtype}") \
-            + ("" if device == "cpu" else f", {device}")
+        title = prefix + f"{op}, {mode}" + ("" if dtype == "Float64" else f", {dtype}")
         base = next((r for c in cases.values() for r in c.values()
                      if r.get("label") == "base"), None)
         body = (f"<p class='base'>Base case: {html.escape(_params_text(base))}. "
@@ -383,6 +401,31 @@ def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False) 
             + (f"<div class='plots'>{''.join(plots)}</div>" if plots else "") \
             + f"<div class='table'>{table}</div>"
         slides.append((title, f"<div class='group'>{body}</div>"))
+    return slides
+
+
+def _gpu_overview(meta, rows, absolute) -> str:
+    summary = _md_table_to_html(markdown(meta, rows, absolute, tables=False).split("\n", 1)[1])
+    return f"""<p>The signature-kernel Gram matrix on a GPU, the one below,
+run on a laptop on {html.escape(meta['started'][:10])}: GitHub's runners have no GPU, so
+this part is published from the latest such run, not from the weekly one. Every
+library takes the same inputs, copied to the GPU before timing; a timed call
+ends when the GPU's work does. Ratios are their time ÷ ours, both on the GPU.
+Each library's version names the CUDA runtime it ran with.</p>
+{summary}"""
+
+
+def html_page(meta: dict, rows: list[dict], history=(), absolute: bool = False,
+              gpu=None) -> str:
+    """The page: a slideshow, an overview then one slide per benchmark (its plots,
+    all the same size, beside its table), with contents on top; the arrow keys
+    move between slides. ``gpu``, a GPU run's (meta, rows), adds its slides
+    after the CPU's, labelled GPU."""
+    libs = libraries(rows + (gpu[1] if gpu else []))
+    slides = _slides(meta, rows, history, absolute)
+    if gpu:
+        slides += [("GPU", _gpu_overview(*gpu, absolute))] \
+            + _slides(*gpu[:2], (), absolute, prefix="GPU: ")
     # Without the summary's heading: the slide has its own.
     overview = _md_table_to_html(markdown(meta, rows, absolute, tables=False).split("\n", 1)[1])
     overview = f"""<p>{html.escape(METHOD)}</p>
@@ -393,7 +436,8 @@ varies one parameter from the base case named on the slide.</p>
 <p>Parameters: N points per path (M for the second path of a kernel), d the
 path's dimension, m the truncation level, batch the paths per call (B1 and B2
 on the two sides of a Gram matrix), dyadic_order the refinement of the
-kernel's PDE grid, static_kernel the kernel applied to increments.</p>"""
+kernel's PDE grid, static_kernel the kernel applied to increments.</p>""" + (
+        "<p>The GPU slides, after the CPU ones, come from a laptop run.</p>" if gpu else "")
     slides.insert(0, ("Overview", overview))
     nav = "".join(f'<a href="#{_slug(t)}">{html.escape(t)}</a>' for t, _ in slides)
     # data-slide, not id: an id would make the browser scroll to the slide.
@@ -525,6 +569,16 @@ def write(result_dir: Path, markdown_out: Path | None = None, html_out: Path | N
         if history_dir and history_dir.exists():
             for d in sorted(p for p in history_dir.iterdir() if (p / "run.json").exists()):
                 history.append(load_run(d))
+        # The GPU slides: this run if it is a GPU run, else the latest in the history.
+        gpu_runs = sorted((r for r in history + [(meta, rows)] if is_gpu_run(r[1])),
+                          key=lambda r: r[0]["started"])
+        gpu = gpu_runs[-1] if gpu_runs else None
+        if is_gpu_run(rows):
+            # The CPU slides from the latest CPU run in the history, if any.
+            cpu_runs = sorted((r for r in history if not is_gpu_run(r[1])),
+                              key=lambda r: r[0]["started"])
+            meta, rows = cpu_runs[-1] if cpu_runs else (meta, [])
+        history = [r for r in history if not is_gpu_run(r[1])]
         html_out.parent.mkdir(parents=True, exist_ok=True)
-        html_out.write_text(html_page(meta, rows, history, absolute))
+        html_out.write_text(html_page(meta, rows, history, absolute, gpu))
     return not failed(rows, meta)

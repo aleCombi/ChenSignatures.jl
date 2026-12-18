@@ -54,9 +54,10 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
 - **A time counts only for a validated result.** A result that does not
   match is a `mismatch`, never a time.
 - **Ratios are taken within one run, and published only with their CPU
-  model.** Absolute times from different machines, or different runs on
-  GitHub, are not comparable; ratios from different CPU models are not
-  either, so the history compares runs on the same model only.
+  model** (and GPU model, for the GPU suite). Absolute times from
+  different machines, or different runs on GitHub, are not comparable;
+  ratios from different CPU models are not either, so the history
+  compares runs on the same model only.
 
 ## Decisions
 
@@ -113,9 +114,14 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   sigkernel's Gram at N=500). The total cap can instead kill whichever
   adapter is largest, idle or not; that is recorded as an `error` (on the
   case it was running, or the next case of an idle one), which fails the
-  run, as it means the caps are too tight, not that the library is. On GitHub the caps need the runner user's systemd manager, started
-  by enabling lingering. What would change it: libraries whose large
-  cases fit, or a machine with more memory.
+  run, as it means the caps are too tight, not that the library is. On
+  GitHub the caps need the runner user's systemd manager, started by
+  enabling lingering. On the GPU, which the adapters share, each adapter
+  returns its cached GPU memory after every case, and reports a case that
+  runs out of GPU memory as `oom`: CUDA.jl's pool and torch's cache, kept
+  between cases, held 5 GB of the laptop's 6 GB and made the other
+  libraries fail (2026-12-18). What would change it: libraries whose
+  large cases fit, or a machine with more memory.
 
 - **Libraries take turns case by case,** all adapters alive for the whole
   run, the order rotating from case to case. Run one library after
@@ -141,9 +147,28 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   OpenMP, MKL; checked by CPU time over wall time, 1.00 for every library
   (2026-12-15). A manual run of the workflow may set another thread
   count; its summary and artifact are kept, but only 1-thread runs join
-  the published history, so the page compares like with like. GPU
-  comparisons are a separate question. What would change it: a question
-  about scaling with threads that needs a published history.
+  the published history, so the page compares like with like. What would
+  change it: a question about scaling with threads that needs a published
+  history.
+
+- **The GPU suite runs on the laptop and is published by hand.**
+  GitHub's hosted runners have no GPU, and a GPU runner costs money per
+  minute. A GPU run (every case on the GPU, `suites/gpu.toml`) joins the
+  history on `gh-pages` like the weekly runs, as ratios with the CPU and
+  GPU models. The GPU is described past its model name (memory, power
+  limit, top clock, driver), since a laptop model ships with different
+  power limits and its memory decides which cases fit, and each library
+  with the CUDA runtime it ran on. The page shows the latest one as its own slides, labelled
+  GPU, after the CPU slides, and the CPU history plots leave it out. It
+  covers `sig_gram`, the only operation our GPU backend runs; sigkernel
+  forward only, as on the CPU (its GPU gradient is wrong too: 0.2 to 0.4
+  relative error in Float64, 2026-11-26). Inputs go to the GPU before
+  the timed call, and a timed call ends when the GPU's work does (CUDA
+  synchronisation in every adapter). This replaced the separate GPU
+  scripts (`benchmark/gpu/`, `python/benchmarks/vs_pysiglib.py`); their
+  Zygote, Enzyme and Mooncake timings and the cold-start rows were not
+  carried over, as the harness times one AD path per library and
+  steady-state calls. What would change it: a GPU runner in CI.
 
 - **iisignature is built from source.** It has no Linux wheels; building
   it needs numpy at build time (declared in its adapter), a C++ compiler

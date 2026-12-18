@@ -34,4 +34,22 @@ benchpkg --rev=master,dirty --script=benchmark/benchmarks.jl --add=Zygote --outp
 benchpkgtable --rev=master,dirty --input-dir=benchmark/results/asv
 ```
 
-GPU benchmarks are still separate scripts, in [`gpu/`](gpu).
+The GPU suite, `sig_gram` on CUDA, runs on a machine with an NVIDIA GPU
+(GitHub's runners have none). The Python adapters need their `gpu` extra once;
+the Julia adapter finds the GPU through CUDA.jl. From `benchmark/harness`:
+
+```bash
+uv sync --project adapters/python/pysiglib --extra gpu     # once
+uv sync --project adapters/python/sigkernel --extra gpu    # once
+uv run sigbench run ../suites/gpu.toml --libraries ChenSignatures.jl,pySigLib,sigkernel
+```
+
+Its results join the page as its GPU slides, from the latest GPU run in the
+history on `gh-pages`. To publish a run, as ratios like the rest:
+
+```bash
+git worktree add ../../../pages gh-pages
+uv run sigbench report ../results/<run> --public ../../../pages/benchmarks/data/<YYYY-MM-DDTHHMM>-gpu \
+    --html ../../../pages/benchmarks/index.html --history ../../../pages/benchmarks/data
+cd ../../../pages && git add benchmarks && git commit -m "Benchmarks: GPU run" && git push
+```

@@ -7,6 +7,11 @@ requires-python = ">=3.12,<3.13"
 dependencies = ["numpy>=1.24,<2", "torch", "numba",
                 "sigkernel @ git+https://github.com/crispitagorico/sigkernel"]
 
+[project.optional-dependencies]
+# For the GPU suite, on a machine with an NVIDIA GPU: uv sync --extra gpu.
+# numba's own CUDA target is deprecated and fails on sigkernel's kernels.
+gpu = ["numba-cuda[cu13]"]
+
 [tool.uv]
 package = false
 

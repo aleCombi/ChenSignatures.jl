@@ -3,6 +3,8 @@
 ChenSignatures.jl against pySigLib, iisignature, sigkernel and its own Python
 wrapper, run every week and on each release against their latest versions. The
 page below is the latest run, whichever version of these docs you are reading.
+Its GPU slides, the signature-kernel Gram matrix on CUDA, come from the latest
+run on a laptop GPU, as GitHub's runners have none.
 It opens on its own at [/benchmarks/](https://aleCombi.github.io/ChenSignatures.jl/benchmarks/).
 
 The libraries compared, each with the paper it asks to be cited:
