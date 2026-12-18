@@ -1,9 +1,10 @@
-"""sigkernel adapter (CPU for now): the untruncated signature kernel, forward only.
+"""sigkernel adapter: the untruncated signature kernel, forward only.
 
 Its gradients are not benchmarked: they are wrong (docs/modules/benchmark.md).
 Its ``compute_kernel`` takes a batch of path pairs; ``compute_Gram`` with
 ``sym=False`` the Gram matrix of two batches. ``max_batch`` is set to the whole
-batch so the timing is not split into chunks.
+batch so the timing is not split into chunks. On the GPU (with the ``gpu``
+extra, numba-cuda) it takes CUDA tensors, and a timed call waits for the GPU.
 """
 
 import importlib.metadata
@@ -21,9 +22,16 @@ from adapter_protocol import serve  # noqa: E402
 THREADS = int(os.environ.get("SIGBENCH_THREADS", "1"))
 torch.set_num_threads(THREADS)
 DTYPES = {"Float64": torch.float64, "Float32": torch.float32}
-# Its CPU solver is compiled for float64 only.
+try:
+    import numba.cuda  # noqa: F401
+    import numba_cuda  # noqa: F401  the CUDA target, from the gpu extra
+    GPU = torch.cuda.is_available()
+except ImportError:
+    GPU = False
+# Its CPU solver is compiled for float64 only; its CUDA kernels take either.
 SUPPORTS = {
-    op: {"modes": ["forward"], "dtypes": ["Float64"], "devices": ["cpu"]}
+    op: [{"modes": ["forward"], "dtypes": ["Float64"], "devices": ["cpu"]}]
+    + ([{"modes": ["forward"], "dtypes": ["Float64", "Float32"], "devices": ["gpu"]}] if GPU else [])
     for op in ("sig_kernel", "sig_gram")
 }
 
@@ -41,8 +49,11 @@ def task(request):
     p, op, mode = request["params"], request["op"], request["mode"]
     dtype = DTYPES[request["dtype"]]
 
-    def load(name):
-        return torch.from_numpy(np.load(request["inputs"][name])).to(dtype)
+    gpu = request["device"] == "gpu"
+
+    def load(name):  # not timed
+        x = torch.from_numpy(np.load(request["inputs"][name])).to(dtype)
+        return x.cuda() if gpu else x
 
     a, b = (load("x"), load("y")) if op == "sig_kernel" else (load("X"), load("Y"))
     k = sigkernel.SigKernel(static_kernel(p), p["dyadic_order"])
@@ -53,9 +64,12 @@ def task(request):
         fn = lambda u, v: k.compute_Gram(u, v, sym=False, max_batch=big)  # noqa: E731
     def f():
         with torch.no_grad():
-            return fn(a, b)
+            y = fn(a, b)
+        if gpu:
+            torch.cuda.synchronize()
+        return y
 
-    return f, (lambda y: y.numpy())
+    return f, (lambda y: y.cpu().numpy())
 
 
 if __name__ == "__main__":

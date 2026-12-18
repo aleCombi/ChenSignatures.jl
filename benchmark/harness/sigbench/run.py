@@ -162,6 +162,8 @@ class Runner:
             return {**row, "status": "timeout", "error": str(e)}
         except AdapterError as e:
             return {**row, "status": "error", "error": str(e)[:2000]}
+        if reply["status"] == "oom":  # out of GPU memory, reported by the adapter
+            return {**row, "status": "oom", "error": reply.get("error", "")[:2000]}
         if reply["status"] != "ok":
             return {**row, "status": "error", "error": reply.get("error", "")}
         times = reply["times_ms"]

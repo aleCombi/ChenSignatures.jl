@@ -198,9 +198,12 @@ class Adapter:
         return self._proc.poll() is None
 
     def supported(self, case) -> bool:
-        s = self.supports.get(case.op)
-        return bool(s) and case.mode in s["modes"] and case.dtype in s["dtypes"] \
-            and case.device in s["devices"]
+        """``supports[op]`` is {"modes", "dtypes", "devices"}, every combination
+        supported, or a list of such tables."""
+        s = self.supports.get(case.op) or []
+        return any(case.mode in t["modes"] and case.dtype in t["dtypes"]
+                   and case.device in t["devices"]
+                   for t in (s if isinstance(s, list) else [s]))
 
     def run(self, request: dict, timeout: float) -> dict:
         try:

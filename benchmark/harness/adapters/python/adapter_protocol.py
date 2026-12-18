@@ -7,6 +7,7 @@ output array, (batch, L) for a forward pass or (batch, N, d) for a gradient.
 The protocol itself is described in adapters/julia/adapter.jl.
 """
 
+import gc
 import json
 import os
 import sys
@@ -72,6 +73,17 @@ def serve(library: str, version: str, supports: dict, task, threads: int | None 
         try:
             result = _run(request, task)
         except Exception as e:  # reported to the orchestrator, which records it
-            result = {"status": "error",
+            # Out of GPU memory: the library's limit at this size, like the memory cap.
+            status = "oom" if type(e).__name__ == "OutOfMemoryError" else "error"
+            result = {"status": status,
                       "error": f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}"}
+        _release_gpu()
         _reply(result)
+
+
+def _release_gpu() -> None:
+    """Return this case's cached GPU memory: the adapters share one GPU."""
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_initialized():
+        gc.collect()
+        torch.cuda.empty_cache()

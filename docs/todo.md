@@ -8,12 +8,8 @@ we want to go is in [goal.md](goal.md).
 <!-- Ordered: the first item is the one being worked on. An item too large
 for its entry may have a plan in docs/plans/<item>.md. -->
 
-- **GPU benchmarks in the harness, then archive `sig-benchmarks`.** A
-  `suites/gpu.toml` run on the laptop with GPU adapters for
-  ChenSignatures.jl, pySigLib and sigkernel, its results in a labelled
-  section of the `/benchmarks/` page; it replaces `benchmark/gpu/` and
-  `python/benchmarks/vs_pysiglib.py`. Then archive `sig-benchmarks` with a
-  README pointing here.
+- **Archive `sig-benchmarks`,** with a README pointing to `benchmark/`
+  here, which now covers the GPU too.
 
 - **chen-signatures leaves stdin non-blocking.** Starting Julia in the
   process sets O_NONBLOCK on stdin, so a later `input()` or
@@ -63,6 +59,11 @@ answer goes to design.md and the entry is deleted. -->
   82 vs 73 and 202 vs 178). Measured causes left: the moment scans run one
   word at a time (interleaving words reached pySigLib's rate in a test),
   and their OpenBLAS build is faster in single precision on these shapes.
+- **The GPU Gram forward at high dyadic orders.** pySigLib's is faster
+  at `dyadic_order=2` (N=64, d=3, 128 x 128 paths, Float32 on the RTX
+  2060: 114 ms against our 130 ms, GPU suite, 2026-12-18), though ours is
+  5x faster at order 0 and 1.3x at order 1. Profile where the refined grid's
+  time goes in `_gram_fwd!`, and compare with pySigLib's kernel.
 - **Our previous release in the comparison,** pinned by version, so the
   weekly run also shows a regression between releases.
 - **The last version that worked, for a library that breaks,** in the
