@@ -33,7 +33,8 @@ git fetch -q origin master
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/master)" ]] || die "master differs from origin/master"
 
 sha="$(git rev-parse HEAD)"
-ci="$(gh run list --commit "$sha" --workflow CI.yml --json conclusion -q '.[0].conclusion')"
+ci="$(gh run list --commit "$sha" --workflow CI.yml --json status,conclusion \
+      -q '.[0] | if .status == "completed" then .conclusion else .status end')"
 [[ "$ci" == success ]] || die "CI on $(git rev-parse --short HEAD) is '${ci:-not run}', not success"
 
 # The GPU publish runs after the registration request: check what it needs first.
@@ -64,7 +65,16 @@ sha="$(git rev-parse HEAD)"
 
 slug="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
 body="$(printf '@JuliaRegistrator register\n\nRelease notes:\n\n%s\n' "$(cat "$notes")")"
-gh api "repos/$slug/commits/$sha/comments" -f body="$body" --jq .html_url
+gh api "repos/$slug/commits/$sha/comments" -f body="$body" --jq .html_url >/dev/null
+# The registry bot replies on the commit within a minute or so, with its General PR.
+reply=""
+for _ in $(seq 18); do
+  reply="$(gh api "repos/$slug/commits/$sha/comments" \
+           --jq '[.[] | select(.user.login == "JuliaRegistrator") | .body] | last // empty')"
+  [[ -n "$reply" ]] && break
+  sleep 10
+done
+echo "registry: ${reply:-no reply yet, see https://github.com/$slug/commit/$sha}" | head -1
 
 benchmark/publish-gpu.sh
 
@@ -72,8 +82,7 @@ cat <<EOF
 
 Version $version: committed, pushed, registration requested, GPU benchmarks published.
 Still to check:
-  - the registry's reply on https://github.com/$slug/commit/$sha (its General PR;
-    AutoMerge takes about 25 minutes)
+  - the General PR above (AutoMerge takes about 15 to 25 minutes)
   - the tag v$version once it merges; if TagBot does not fire: gh workflow run TagBot.yml
   - the PyPI publish of that tag: gh run list --workflow PublishPython.yml
 EOF

@@ -5,7 +5,7 @@ float32 and float64 tensors keep their dtype.
 
 - `sig`, `logsig`: computed on the CPU (CUDA tensors are moved there and back).
 - `sig_gram`, `sig_kernel`: CUDA tensors run on the GPU kernels with no copy to the
-  host (needs `chen.install_gpu()` once; linear static kernel), CPU tensors on the
+  host (needs `chen.install_gpu()` once; linear and RBF static kernels), CPU tensors on the
   threaded CPU code.
 """
 import torch

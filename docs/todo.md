@@ -8,22 +8,12 @@ we want to go is in [goal.md](goal.md).
 <!-- Ordered: the first item is the one being worked on. An item too large
 for its entry may have a plan in docs/plans/<item>.md. -->
 
-- **Archive `sig-benchmarks`,** with a README pointing to `benchmark/`
-  here, which now covers the GPU too.
-
 - **chen-signatures leaves stdin non-blocking.** Starting Julia in the
   process sets O_NONBLOCK on stdin, so a later `input()` or
   `sys.stdin.readline()` on an empty pipe returns as if input had ended
   (found 2026-12-15 by the benchmark adapter, which works around it).
   Restore the blocking flags of the standard streams after `jl_init`,
   where chen already restores Python's SIGINT handler, and test it.
-
-- **chen-signatures costs about 370 µs per call.** `chen.sig_kernel` on
-  one pair of 100-point paths takes 425 µs where ChenSignatures.jl takes
-  53 µs, so a loop over single pairs is 8× slower than in Julia; batched
-  calls (`sig_gram`, batched `sig`) match Julia within 1.0–1.3× (comparison
-  suite, 2026-12-15). Profile where a call's time goes (array conversion,
-  layout copy, the C entry point) and cut it.
 
 ## Open questions
 
