@@ -45,11 +45,10 @@ uv run sigbench run ../suites/gpu.toml --libraries ChenSignatures.jl,pySigLib,si
 ```
 
 Its results join the page as its GPU slides, from the latest GPU run in the
-history on `gh-pages`. To publish a run, as ratios like the rest:
+history on `gh-pages`. Each release publishes one (`scripts/release.sh`); to
+run and publish one alone, from a clean tree, plugged in, from the repo root:
 
 ```bash
-git worktree add ../../../pages gh-pages
-uv run sigbench report ../results/<run> --public ../../../pages/benchmarks/data/<YYYY-MM-DDTHHMM>-gpu \
-    --html ../../../pages/benchmarks/index.html --history ../../../pages/benchmarks/data
-cd ../../../pages && git add benchmarks && git commit -m "Benchmarks: GPU run" && git push
+benchmark/publish-gpu.sh             # run the GPU suite, publish its ratios to gh-pages
+benchmark/publish-gpu.sh --no-push   # run it and build the page, publish nothing
 ```

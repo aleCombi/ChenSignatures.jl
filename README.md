@@ -79,6 +79,14 @@ julia --project=docs docs/make.jl                              # build docs/buil
 cd python && uv sync --extra all && uv run pytest -m "not slow"  # Python tests
 ```
 
+A release, on a machine with an NVIDIA GPU, plugged in (it also publishes the
+GPU benchmarks):
+
+```bash
+scripts/release.sh 0.8.2 notes.md --dry-run   # the checks only
+scripts/release.sh 0.8.2 notes.md             # bump, register, publish the GPU benchmarks
+```
+
 Benchmarks against the other signature libraries, and the regression suite
 across revisions: see [`benchmark/`](./benchmark).
 

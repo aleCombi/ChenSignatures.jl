@@ -108,6 +108,17 @@ and any rules it adds to [metadoc.md](metadoc.md).
   autograd worker threads deadlock when they call into CUDA.jl, which
   yields to a scheduler on the blocked main thread.
 
+- **A release is one command run on the laptop, `scripts/release.sh`.** It
+  bumps the version, asks the registry to register it with its release
+  notes, and runs and publishes the GPU benchmarks
+  (`benchmark/publish-gpu.sh`) on the release's commit; the registry, the
+  tag, the PyPI publish and the CPU benchmarks follow on GitHub. The GPU
+  numbers need a GPU, which only the laptop has, and releasing from it
+  makes every release publish them. Rejected: a self-hosted runner on the
+  laptop, a service running CI code on a personal machine; publishing on
+  each PR, which would put unreleased numbers on the page. What would
+  change it: a GPU in CI.
+
 ## Rules
 
 1. A commit that changes the public API updates the user documentation in
