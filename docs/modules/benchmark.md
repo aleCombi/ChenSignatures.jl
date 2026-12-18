@@ -151,9 +151,12 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   change it: a question about scaling with threads that needs a published
   history.
 
-- **The GPU suite runs on the laptop and is published by hand.**
-  GitHub's hosted runners have no GPU, and a GPU runner costs money per
-  minute. A GPU run (every case on the GPU, `suites/gpu.toml`) joins the
+- **The GPU suite runs on the laptop and is published on each release.**
+  GitHub's free hosted runners have no GPU; its GPU runners are paid and
+  for organisation plans. `benchmark/publish-gpu.sh` runs and publishes
+  it, and `scripts/release.sh` calls it on the release's commit (see
+  design.md); it refuses a dirty tree, whose version would not be a
+  commit, and a laptop on battery, whose GPU is throttled. A GPU run (every case on the GPU, `suites/gpu.toml`) joins the
   history on `gh-pages` like the weekly runs, as ratios with the CPU and
   GPU models. The GPU is described past its model name (memory, power
   limit, top clock, driver), since a laptop model ships with different
@@ -168,7 +171,8 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   scripts (`benchmark/gpu/`, `python/benchmarks/vs_pysiglib.py`); their
   Zygote, Enzyme and Mooncake timings and the cold-start rows were not
   carried over, as the harness times one AD path per library and
-  steady-state calls. What would change it: a GPU runner in CI.
+  steady-state calls. What would change it: a GPU runner in CI, such as
+  JuliaGPU's Buildkite, which runs GPU CI for Julia packages.
 
 - **iisignature is built from source.** It has no Linux wheels; building
   it needs numpy at build time (declared in its adapter), a C++ compiler
