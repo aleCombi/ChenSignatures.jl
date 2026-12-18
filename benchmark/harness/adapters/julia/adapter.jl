@@ -1,7 +1,7 @@
 # ChenSignatures.jl adapter.
 #
 # Protocol (shared by every adapter): on start, one JSON line
-#   {"hello": {"library", "version", "supports": {op: {"modes", "dtypes", "devices"}}}}
+#   {"hello": {"library", "version", "supports": {op: {"modes", "dtypes", "devices"}}, "cuda"}}
 # (every combination supported; or, per op, a list of such tables)
 # then, for each request line {"op", "mode", "dtype", "device", "params", "inputs",
 # "output", "warmup", "repeats", "budget_s"}, one reply line
@@ -120,6 +120,7 @@ end
 reply(Dict("hello" => Dict("library" => "ChenSignatures.jl",
                            "version" => our_version(),
                            "threads" => Threads.nthreads(),
+                           "cuda" => GPU ? string(CUDA.runtime_version()) : nothing,
                            "supports" => SUPPORTS)))
 
 for line in eachline(stdin)

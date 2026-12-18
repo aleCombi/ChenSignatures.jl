@@ -123,6 +123,7 @@ class Adapter:
             raise AdapterError(f"{library}: expected a hello, got {hello}")
         self.version = hello["hello"]["version"]
         self.threads = hello["hello"].get("threads")
+        self.cuda = hello["hello"].get("cuda")  # CUDA runtime version, where a GPU runs
         self.supports = hello["hello"]["supports"]
 
     @staticmethod

@@ -44,7 +44,28 @@ def machine() -> dict:
                                        timeout=10).stdout.strip() or None
         except (OSError, subprocess.TimeoutExpired):
             info[key] = None
+    if info.get("gpu"):
+        info.update(_gpu_details())
     return info
+
+
+# What decides a GPU's speed and which cases fit, beyond its model name: a laptop
+# model comes with different power limits. Laptops may report no current power
+# limit, only the maximum.
+GPU_DETAILS = {"gpu_memory": "memory.total", "gpu_power_limit": "power.limit",
+               "gpu_max_power_limit": "power.max_limit", "gpu_max_sm_clock": "clocks.max.sm",
+               "gpu_driver": "driver_version"}
+
+
+def _gpu_details() -> dict:
+    query = ",".join(GPU_DETAILS.values())
+    try:
+        out = subprocess.run(["nvidia-smi", f"--query-gpu={query}", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    values = [v.strip() for v in out.splitlines()[0].split(",")] if out.strip() else []
+    return {k: v for k, v in zip(GPU_DETAILS, values) if v and v != "[N/A]"}
 
 
 def relative_error(y: np.ndarray, ref: np.ndarray) -> float:
@@ -137,6 +158,8 @@ class Runner:
 
     def _run_case(self, a: Adapter, case: Case) -> dict:
         row = {**self._row(case, a.library), "version": a.version, "threads": a.threads}
+        if case.device == "gpu" and a.cuda:
+            row["cuda"] = a.cuda
         if not a.supported(case):
             return {**row, "status": "unsupported"}
         inputs = inputs_mod.prepare(case, self.out / "inputs")

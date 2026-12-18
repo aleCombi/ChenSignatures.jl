@@ -46,7 +46,9 @@ def _status_table(rows):
         for r in mine:
             counts[r["status"]] += 1
         first = next((r for r in problems(mine)), None)
-        out[lib] = {"version": next((r.get("version") for r in mine if r.get("version")), "?"),
+        version = next((r.get("version") for r in mine if r.get("version")), "?")
+        cuda = next((r["cuda"] for r in mine if r.get("cuda")), None)
+        out[lib] = {"version": version + (f", CUDA {cuda}" if cuda else ""),
                     "counts": dict(counts), "first_problem": first}
     return out
 
@@ -140,7 +142,7 @@ def markdown(meta: dict, rows: list[dict], absolute: bool = False, tables: bool 
     lines = [f"## Benchmarks: {meta['started'][:16].replace('T', ' ')} UTC", "",
              *(["**This run was cut short: the rows below are those it got to, "
                 "not validated.**", ""] if meta.get("partial") else []),
-             (f"{m.get('gpu', '?')} GPU, with " if is_gpu_run(rows) else "")
+             (f"{gpu_text(m)}, with " if is_gpu_run(rows) else "")
              + f"{m.get('cpu', '?')}, {meta['threads']} thread(s); min over repeats"
              + (f"; memory capped at {cap} per library." if cap else "."), "",
              "| Library | Version | ok | unchecked | mismatch | error / timeout | out of memory "
@@ -356,6 +358,18 @@ def _slug(text: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in text.lower()).strip("-")
 
 
+def gpu_text(m: dict) -> str:
+    """The GPU, with what decides its speed and which cases fit."""
+    details = [f"{m['gpu_memory']}" if m.get("gpu_memory") else None,
+               f"power limit {m['gpu_power_limit']}" if m.get("gpu_power_limit")
+               else f"power limit up to {m['gpu_max_power_limit']}"
+               if m.get("gpu_max_power_limit") else None,
+               f"max SM clock {m['gpu_max_sm_clock']}" if m.get("gpu_max_sm_clock") else None,
+               f"driver {m['gpu_driver']}" if m.get("gpu_driver") else None]
+    details = [d for d in details if d]
+    return f"{m.get('gpu', '?')} GPU" + (f" ({', '.join(details)})" if details else "")
+
+
 def is_gpu_run(rows) -> bool:
     """A run of the GPU suite: every case on the GPU."""
     return bool(rows) and all(r["device"] == "gpu" for r in rows)
@@ -393,11 +407,12 @@ def _slides(meta, rows, history, absolute, prefix=""):
 def _gpu_overview(meta, rows, absolute) -> str:
     m = meta["machine"]
     summary = _md_table_to_html(markdown(meta, rows, absolute, tables=False).split("\n", 1)[1])
-    return f"""<p>The signature-kernel Gram matrix on a GPU ({html.escape(str(m.get('gpu')))}),
+    return f"""<p>The signature-kernel Gram matrix on a GPU ({html.escape(gpu_text(m))}),
 run on a laptop on {html.escape(meta['started'][:10])}: GitHub's runners have no GPU, so
 this part is published from the latest such run, not from the weekly one. Every
 library takes the same inputs, copied to the GPU before timing; a timed call
-ends when the GPU's work does. Ratios are their time ÷ ours, both on the GPU.</p>
+ends when the GPU's work does. Ratios are their time ÷ ours, both on the GPU.
+Each library's version names the CUDA runtime it ran with.</p>
 {summary}"""
 
 

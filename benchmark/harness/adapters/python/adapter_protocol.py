@@ -54,9 +54,11 @@ def _run(request: dict, task) -> dict:
     return {"status": "ok", "first_ms": first, "times_ms": times}
 
 
-def serve(library: str, version: str, supports: dict, task, threads: int | None = None) -> None:
+def serve(library: str, version: str, supports: dict, task, threads: int | None = None,
+          cuda: str | None = None) -> None:
+    """``cuda``: the CUDA runtime version the library runs GPU cases with, if any."""
     _reply({"hello": {"library": library, "version": version, "threads": threads,
-                      "supports": supports}})
+                      "supports": supports, "cuda": cuda}})
     while True:
         # Starting Julia inside the process (chen-signatures does) switches
         # stdin to non-blocking, and a non-blocking read of an empty pipe

@@ -128,4 +128,5 @@ def task(request):
 
 
 if __name__ == "__main__":
-    serve("pySigLib", importlib.metadata.version("pysiglib"), SUPPORTS, task, threads=THREADS)
+    serve("pySigLib", importlib.metadata.version("pysiglib"), SUPPORTS, task, threads=THREADS,
+          cuda=torch.version.cuda if GPU else None)

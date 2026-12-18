@@ -155,7 +155,10 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
   GitHub's hosted runners have no GPU, and a GPU runner costs money per
   minute. A GPU run (every case on the GPU, `suites/gpu.toml`) joins the
   history on `gh-pages` like the weekly runs, as ratios with the CPU and
-  GPU models; the page shows the latest one as its own slides, labelled
+  GPU models. The GPU is described past its model name (memory, power
+  limit, top clock, driver), since a laptop model ships with different
+  power limits and its memory decides which cases fit, and each library
+  with the CUDA runtime it ran on. The page shows the latest one as its own slides, labelled
   GPU, after the CPU slides, and the CPU history plots leave it out. It
   covers `sig_gram`, the only operation our GPU backend runs; sigkernel
   forward only, as on the CPU (its GPU gradient is wrong too: 0.2 to 0.4

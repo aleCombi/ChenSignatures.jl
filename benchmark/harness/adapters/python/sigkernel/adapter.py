@@ -23,7 +23,7 @@ THREADS = int(os.environ.get("SIGBENCH_THREADS", "1"))
 torch.set_num_threads(THREADS)
 DTYPES = {"Float64": torch.float64, "Float32": torch.float32}
 try:
-    import numba.cuda  # noqa: F401
+    import numba.cuda
     import numba_cuda  # noqa: F401  the CUDA target, from the gpu extra
     GPU = torch.cuda.is_available()
 except ImportError:
@@ -73,4 +73,7 @@ def task(request):
 
 
 if __name__ == "__main__":
-    serve("sigkernel", importlib.metadata.version("sigkernel"), SUPPORTS, task, threads=THREADS)
+    # numba-cuda launches its kernels; torch allocates the arrays.
+    cuda = ".".join(map(str, numba.cuda.runtime.get_version())) if GPU else None
+    serve("sigkernel", importlib.metadata.version("sigkernel"), SUPPORTS, task, threads=THREADS,
+          cuda=cuda)
