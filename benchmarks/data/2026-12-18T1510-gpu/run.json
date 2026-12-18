@@ -1,0 +1,22 @@
+{
+  "started": "2026-12-18T14:10:44.081968+00:00",
+  "machine": {
+    "platform": "Linux-7.3.8-200.fc44.x86_64-x86_64-with-glibc2.43",
+    "python": "3.12.15",
+    "cpu": "AMD Ryzen 7 4800HS with Radeon Graphics",
+    "cpus": 16,
+    "power_profile": null,
+    "gpu": "NVIDIA GeForce RTX 2060 with Max-Q Design",
+    "gpu_memory": "6144 MiB",
+    "gpu_max_power_limit": "65.00 W",
+    "gpu_max_sm_clock": "2100 MHz",
+    "gpu_driver": "620.85.02"
+  },
+  "threads": 1,
+  "warmup": 3,
+  "repeats": 1000,
+  "budget_s": 2.0,
+  "timeout_s": 600,
+  "memory_limit": "6G",
+  "total_memory_limit": "12G"
+}
