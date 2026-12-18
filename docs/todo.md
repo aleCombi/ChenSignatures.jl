@@ -8,9 +8,6 @@ we want to go is in [goal.md](goal.md).
 <!-- Ordered: the first item is the one being worked on. An item too large
 for its entry may have a plan in docs/plans/<item>.md. -->
 
-- **Archive `sig-benchmarks`,** with a README pointing to `benchmark/`
-  here, which now covers the GPU too.
-
 - **chen-signatures leaves stdin non-blocking.** Starting Julia in the
   process sets O_NONBLOCK on stdin, so a later `input()` or
   `sys.stdin.readline()` on an empty pipe returns as if input had ended
