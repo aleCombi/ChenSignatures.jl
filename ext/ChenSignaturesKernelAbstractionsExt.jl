@@ -13,9 +13,14 @@
 # As on the CPU (src/kernels.jl), in increment form: each thread carries
 #   R = K(r, c) − K(r-1, c),   R += (K(r, c-1) + K(r-1, c)) α + K(r-1, c-1) β,
 # and sets K(r, c) = K(r-1, c) + R, so K is rounded once per cell.
-# One workgroup per pair, one thread per grid row (thread tid owns row r = tid - 1); the
-# anti-diagonals t = r + c are swept in order, the three live ones kept in shared memory.
-# The rows are the shorter path, so n + 1 must fit in one workgroup (≤ 1024 threads).
+# The forward alone (no stored grid) runs `_gram_fwd_strip!`: one warp per pair, _STRIP_P
+# pairs per workgroup, the rows swept in strips of 32, lane j owning a row of the strip
+# and lagging lane j-1 by one column, so each step is an anti-diagonal of the strip and
+# needs only a warp's worth of synchronisation.
+# The forward that stores the grid runs `_gram_fwd!`: one workgroup per pair, one thread
+# per grid row (thread tid owns row r = tid - 1); the anti-diagonals t = r + c are swept
+# in order, the three live ones kept in shared memory. The rows are the shorter path, so
+# n + 1 must fit in one workgroup (≤ 1024 threads).
 #
 # For the gradient the forward pass stores the grid, packed diagonal by diagonal (one
 # pair's grid is exactly (n+1)(m+1) values, consecutive threads write consecutive
@@ -44,11 +49,11 @@ const KA = KernelAbstractions
 @inline _dot_row(xr, dY, c, b, ::Val{D}) where {D} =
     sum(ntuple(k -> @inbounds(xr[k] * dY[c, k, b]), Val(D)))
 
-@inline _slot(t) = mod(t, 3) + 1
-@inline _slot2(t) = mod(t, 2) + 1
+@inline _slot(t) = Int(unsafe_trunc(Int32, t) % Int32(3)) + 1   # t ≥ 0: 32-bit rem
+@inline _slot2(t) = Int(unsafe_trunc(Int32, t) & Int32(1)) + 1
 # (α, β) = (A − 1, 1 − B)
 @inline function _incr(κ)
-    β = κ * κ / 12
+    β = κ * κ * oftype(κ, 1 / 12)
     return κ / 2 + β, β
 end
 
@@ -116,6 +121,69 @@ end
     end
     if tid - 1 == n
         @inbounds Kout[_pair_a(p, Bx), _pair_b(p, Bx)] = S[tid, _slot(n + m)]
+    end
+end
+
+# Forward only (no stored grid), strip-tiled: P pairs per workgroup, one warp (32
+# lanes) per pair. Lane j owns refined row r = 32s + j + 1 of strip s and walks the
+# columns, column c = t - j at step t; K(r-1, c) comes from lane j-1 through shared
+# memory (double-buffered), K(r, c-1) and K(r-1, c-1) stay in registers, and the strip's
+# last row is passed to the next strip in a shared buffer of m + 1 values.
+@kernel function _gram_fwd_strip!(Kout::AbstractMatrix{T}, @Const(dX), @Const(dY),
+                                  n, m, Bx, NP, ::Val{P}, ::Val{MW}, ::Val{D}) where {T, P, MW, D}
+    tid = @index(Local, Linear)
+    g = @index(Group, Linear)
+    S = @localmem T (32, 2, P)
+    Bd = @localmem T (MW, P)                # K(32s, c), the row above the strip
+    xr = @private T (D,)
+    st = @private T (3,)                    # R, left = K(r, c-1), dg = K(r-1, c-1)
+    iv = @private Int32 (4,)                # lane j, pair slot w, row r, pair column b (0: no pair)
+    j = Int32(tid - 1) & Int32(31)
+    w = Int32(tid - 1) >> Int32(5) + Int32(1)
+    p = (g - 1) * P + w
+    @inbounds iv[1] = j
+    @inbounds iv[2] = w
+    @inbounds iv[4] = p <= NP ? Int32(_pair_b(p, Bx)) : Int32(0)
+    for c in j:32:m
+        @inbounds Bd[c + 1, w] = one(T)
+    end
+    @synchronize
+    for s in 0:cld(n, 32) - 1
+        j = @inbounds iv[1]
+        p = (g - 1) * P + @inbounds(iv[2])
+        r = Int32(32s) + j + Int32(1)
+        @inbounds iv[3] = r
+        for k in 1:D
+            @inbounds xr[k] = (r <= n && iv[4] > 0) ? dX[r, k, _pair_a(p, Bx)] : zero(T)
+        end
+        @inbounds st[1] = zero(T)
+        @inbounds st[2] = one(T)
+        @inbounds st[3] = one(T)
+        for t in Int32(1):Int32(m + 31)
+            j = @inbounds iv[1]
+            w = @inbounds iv[2]
+            r = @inbounds iv[3]
+            b = @inbounds iv[4]
+            c = t - j
+            val = one(T)
+            if (r <= n) & (Int32(1) <= c <= m) & (b > 0)
+                up = j == 0 ? @inbounds(Bd[c + 1, w]) : @inbounds(S[j, (t - Int32(1)) & Int32(1) + 1, w])
+                α, β = _incr(_dot_row(xr, dY, c, b, Val(D)))
+                @inbounds st[1] += muladd(st[2] + up, α, st[3] * β)
+                val = up + @inbounds(st[1])
+                @inbounds st[2] = val
+                @inbounds st[3] = up
+                if j == 31
+                    @inbounds Bd[c + 1, w] = val
+                end
+                if r == n && c == m
+                    p = (g - 1) * P + w
+                    @inbounds Kout[_pair_a(p, Bx), b] = val
+                end
+            end
+            @inbounds S[j + 1, t & Int32(1) + 1, w] = val
+            @synchronize
+        end
     end
 end
 
@@ -418,6 +486,7 @@ end
 
 const _MAX_THREADS = 1024          # rows per workgroup
 const _MAX_SHMEM = 48 * 1024       # bytes of shared memory per workgroup
+const _STRIP_P = 4                 # pairs per workgroup in _gram_fwd_strip! (measured: 2, 8 and 1 are slower)
 
 _rows_wg(n) = cld(n + 1, 32) * 32
 _cols_sh(m) = cld(m, 32) * 32
@@ -469,6 +538,14 @@ function _gram_inc(dX::AbstractArray{T,3}, dY::AbstractArray{T,3}, store::Bool) 
     W <= _MAX_THREADS || throw(ArgumentError(
         "sig_gram on GPU: the shorter path has $n increments after dyadic refinement; at most $(_MAX_THREADS - 1) are supported"))
     K = KA.allocate(backend, T, Bx, By)
+    P = _STRIP_P
+    MW = cld(m + 1, 32) * 32
+    if !store && (64 + MW) * P * sizeof(T) <= _MAX_SHMEM
+        NP = Bx * By
+        _gram_fwd_strip!(backend, 32P)(K, dX, dY, n, m, Bx, NP, Val(P), Val(MW), Val(D);
+                                       ndrange = 32P * cld(NP, P))
+        return K, nothing, nothing
+    end
     off = _diag_offsets(backend, n, m)
     Kd = KA.allocate(backend, T, store ? (n + 1) * (m + 1) * Bx * By : 1)
     _gram_fwd!(backend, W)(K, Kd, off, dX, dY, n, m, Bx, Val(W), Val(D), Val(store);

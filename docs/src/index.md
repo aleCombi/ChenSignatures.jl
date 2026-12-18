@@ -193,10 +193,11 @@ ForwardDiff works through the generic code (no rules needed).
 ## GPU
 
 Loading a GPU package such as CUDA.jl (the one it is tested on) activates a
-KernelAbstractions extension: `sig_gram` on GPU arrays runs the PDE signature kernel on the device, one
-workgroup per pair of paths, and its gradient runs a handwritten adjoint kernel. The grid is
-swept by anti-diagonals (Salvi et al., 2021), the three live ones kept in shared memory
-(Shmelev and Salvi, 2025); see [References](@ref).
+KernelAbstractions extension: `sig_gram` on GPU arrays runs the PDE signature kernel on the device,
+and its gradient runs a handwritten adjoint kernel. The grid is swept by anti-diagonals
+(Salvi et al., 2021): in strips of 32 rows, one warp per pair, for the forward alone, and
+one workgroup per pair with the three live diagonals in shared memory (Shmelev and Salvi,
+2025) when the gradient needs the grid stored; see [References](@ref).
 
 ```julia
 using CUDA, ChenSignatures, Zygote
