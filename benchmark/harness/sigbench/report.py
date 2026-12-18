@@ -405,9 +405,8 @@ def _slides(meta, rows, history, absolute, prefix=""):
 
 
 def _gpu_overview(meta, rows, absolute) -> str:
-    m = meta["machine"]
     summary = _md_table_to_html(markdown(meta, rows, absolute, tables=False).split("\n", 1)[1])
-    return f"""<p>The signature-kernel Gram matrix on a GPU ({html.escape(gpu_text(m))}),
+    return f"""<p>The signature-kernel Gram matrix on a GPU, the one below,
 run on a laptop on {html.escape(meta['started'][:10])}: GitHub's runners have no GPU, so
 this part is published from the latest such run, not from the weekly one. Every
 library takes the same inputs, copied to the GPU before timing; a timed call
