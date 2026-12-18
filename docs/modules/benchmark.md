@@ -61,11 +61,12 @@ libraries, and the regression suite for AirspeedVelocity. How to run it is in
 
 ## Decisions
 
-- **Two suites: regression on the laptop, comparison on GitHub.**
-  GitHub's runners change hardware between runs and share it, so the
-  comparison publishes only ratios measured within one job, with the CPU
-  model; absolute times come from the laptop. What would change it: a
-  dedicated benchmark machine.
+- **Three suites: regression on the laptop, comparison on GitHub, GPU on
+  the laptop.** GitHub's runners change hardware between runs and share
+  it, so the comparison publishes only ratios measured within one job,
+  with the CPU model; absolute times come from the laptop. The GPU suite
+  runs on the laptop because GitHub's free runners have no GPU (its own
+  decision below). What would change it: a dedicated benchmark machine.
 
 - **The comparison uses the latest release of every library, no lock
   file.** It is against what users would install today. A library that
